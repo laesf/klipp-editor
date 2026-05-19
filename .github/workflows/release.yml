@@ -3,8 +3,9 @@ name: Build and Release Klipp Windows
 on:
   push:
     tags:
-      - 'v*'
+      - 'v*' # Si attiva solo quando fai il push di una tag che inizia per "v" (es. v1.0.0)
 
+# Permette a Tauri di creare la release e caricare l'eseguibile su GitHub alla fine
 permissions:
   contents: write
 
@@ -35,12 +36,25 @@ jobs:
         shell: pwsh
         run: |
           cd backend
+          
+          # 1. Installazione dipendenze OBBLIGANDO a usare lo stesso ambiente Python
           python -m pip install --upgrade pip
-          pip install fastapi uvicorn moviepy pyinstaller faster-whisper imageio-ffmpeg
+          python -m pip install fastapi uvicorn moviepy pyinstaller faster-whisper imageio-ffmpeg
           
-          python -m pyinstaller --onefile --clean --copy-metadata imageio --collect-all faster_whisper --hidden-import faster_whisper server.py
+          # 2. Compilazione forzando il nome in "server"
+          python -m pyinstaller --name server --onefile --clean --copy-metadata imageio --collect-all faster_whisper --hidden-import faster_whisper server.py
           
-          # Creazione della cartella per Tauri e rinomina del binario nel formato richiesto
+          # 3. Verifica che PyInstaller non sia crashato
+          if ($LASTEXITCODE -ne 0) {
+              throw "ERRORE CRITICO: PyInstaller ha fallito la compilazione. Scorri i log per leggere il motivo!"
+          }
+          
+          # 4. Verifica che l'exe sia stato effettivamente creato
+          if (-Not (Test-Path "dist/server.exe")) {
+              throw "ERRORE: PyInstaller è terminato, ma dist/server.exe non esiste!"
+          }
+          
+          # 5. Se tutto è andato bene, crea la cartella e copia il file per Tauri
           New-Item -ItemType Directory -Force -Path "../frontend/src-tauri/binaries"
           Copy-Item "dist/server.exe" -Destination "../frontend/src-tauri/binaries/server-backend-x86_64-pc-windows-msvc.exe"
 
