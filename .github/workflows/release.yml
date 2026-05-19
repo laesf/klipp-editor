@@ -3,7 +3,10 @@ name: Build and Release Klipp Windows
 on:
   push:
     tags:
-      - 'v*' # Si attiva solo quando fai il push di una tag che inizia per "v" (es. v1.0.0)
+      - 'v*'
+
+permissions:
+  contents: write
 
 jobs:
   build-windows:
@@ -33,7 +36,7 @@ jobs:
         run: |
           cd backend
           python -m pip install --upgrade pip
-          pip install fastapi uvicorn moviepy pyinstaller faster-whisper
+          pip install fastapi uvicorn moviepy pyinstaller faster-whisper imageio-ffmpeg
           
           python -m pyinstaller --onefile --clean --copy-metadata imageio --collect-all faster_whisper --hidden-import faster_whisper server.py
           
