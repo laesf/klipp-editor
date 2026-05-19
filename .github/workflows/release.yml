@@ -37,29 +37,21 @@ jobs:
         run: |
           cd backend
           
-          # 1. Aggiornamento pip
+          # 1. Installazione pip
           python -m pip install --upgrade pip
           
-          # 2. Installazione di PyInstaller
-          python -m pip install pyinstaller
+          # 2. Installazione dipendenze, incluso PyInstaller
+          python -m pip install fastapi uvicorn moviepy faster-whisper imageio-ffmpeg PyInstaller
           
-          # 3. Installazione delle dipendenze
-          python -m pip install fastapi uvicorn moviepy faster-whisper imageio-ffmpeg
+          # 3. Compilazione
+          python -m PyInstaller --name server --onefile --clean --copy-metadata imageio --collect-all faster_whisper --hidden-import faster_whisper server.py
           
-          # 4. Compilazione pyinstaller
-          pyinstaller --name server --onefile --clean --copy-metadata imageio --collect-all faster_whisper --hidden-import faster_whisper server.py
-          
-          # 5. Verifica che PyInstaller non sia crashato
-          if ($LASTEXITCODE -ne 0) {
-              throw "ERRORE CRITICO: PyInstaller ha fallito la compilazione. Scorri i log per leggere il motivo!"
-          }
-          
-          # 6. Verifica che l'exe sia stato creato
+          # 4. Verifica che l'exe sia stato creato
           if (-Not (Test-Path "dist/server.exe")) {
-              throw "ERRORE: PyInstaller è terminato, ma dist/server.exe non esiste!"
+              throw "ERRORE CRITICO: PyInstaller è terminato, ma dist/server.exe non esiste! Controlla i log sopra per l'errore."
           }
           
-          # 7. Se tutto è andato bene, sposta il file per Tauri
+          # 5. Se tutto è andato bene, sposta il file per Tauri
           New-Item -ItemType Directory -Force -Path "../frontend/src-tauri/binaries"
           Copy-Item "dist/server.exe" -Destination "../frontend/src-tauri/binaries/server-backend-x86_64-pc-windows-msvc.exe"
 
