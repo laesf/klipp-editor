@@ -1,0 +1,53 @@
+@import "tailwindcss";
+
+
+@theme {
+  
+  --color-bg-base: #260C0C;       /* Sfondo principale */
+  --color-bg-elevated: #541A1A;   /* Sidebar e pannelli */
+  --color-bg-glass: #6B2121;      
+  --color-border-glass: #810B38;  /* Bordi dei pannelli */
+
+  --color-text-primary: #F1E2D1;  
+  --color-text-secondary: #DCC3AA;
+  --color-text-tertiary: #A88F78; 
+
+  --color-accent: #DCC3AA;        
+  --color-accent-hover: #F1E2D1;  /* Panna mouse sul bottone */
+  --color-danger: #810B38;        /* Rosso ciliegia tasti "Elimina/Annulla" */
+  --color-success: #6CB082;       /* Verde neutro per feedback di successo */
+
+  /* Radius */
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+}
+
+@layer base {
+  body {
+    margin: 0;
+    font-family: 'Helvetica Neue', Inter, sans-serif;
+    background-color: var(--color-bg-base);
+    color: var(--color-text-primary);
+    
+    /* Impedisce di selezionare per errore */
+    user-select: none;
+    overflow: hidden;
+  }
+
+  /* Ottimizzazione scorrimento liste segmenti */
+  ::-webkit-scrollbar {
+    width: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-border-glass);
+    border-radius: var(--radius-sm);
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--color-text-tertiary);
+  }
+}

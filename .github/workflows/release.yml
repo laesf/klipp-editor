@@ -1,0 +1,60 @@
+name: Build and Release Klipp Windows
+
+on:
+  push:
+    tags:
+      - 'v*' # Si attiva solo quando fai il push di una tag che inizia per "v" (es. v1.0.0)
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    
+    steps:
+      - name: Checkout del codice
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Compilazione Backend Python (Sidecar)
+        shell: pwsh
+        run: |
+          cd backend
+          python -m pip install --upgrade pip
+          pip install fastapi uvicorn moviepy pyinstaller faster-whisper
+          
+          python -m pyinstaller --onefile --clean --copy-metadata imageio --collect-all faster_whisper --hidden-import faster_whisper server.py
+          
+          # Creazione della cartella per Tauri e rinomina del binario nel formato richiesto
+          New-Item -ItemType Directory -Force -Path "../frontend/src-tauri/binaries"
+          Copy-Item "dist/server.exe" -Destination "../frontend/src-tauri/binaries/server-backend-x86_64-pc-windows-msvc.exe"
+
+      - name: Installazione Dipendenze Frontend
+        run: |
+          cd frontend
+          npm install
+
+      - name: Build Tauri App e Release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: frontend
+          tagName: app-v__VERSION__
+          releaseName: 'Klipp v__VERSION__'
+          releaseBody: 'Nuova release di Klipp per Windows'
+          releaseDraft: true
+          prerelease: false
+          args: --target x86_64-pc-windows-msvc
