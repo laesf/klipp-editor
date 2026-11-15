@@ -5,6 +5,7 @@ import os
 import platform
 import secrets
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -609,8 +610,18 @@ def export_video(req: ExportRequest):
             _end_job()
 
 
+def _exit_when_stdin_closes() -> None:
+    # The desktop host holds the write end of our stdin for as long as it
+    # runs, so EOF means it has exited or crashed without stopping us.
+    while sys.stdin.buffer.read(1024):
+        pass
+    os._exit(0)
+
+
 if __name__ == "__main__":
     import uvicorn
 
+    if os.environ.get("KLIPP_EXIT_ON_STDIN_EOF") == "1":
+        threading.Thread(target=_exit_when_stdin_closes, daemon=True).start()
     port = int(os.environ.get("KLIPP_PORT", "8000"))
     uvicorn.run(app, host="127.0.0.1", port=port, access_log=False, log_level="warning")
