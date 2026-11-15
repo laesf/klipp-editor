@@ -7,20 +7,6 @@
   ],
   "permissions": [
     "core:default",
-    "opener:default",
-    "dialog:default",
-    "shell:default",
-    {
-      "identifier": "shell:allow-execute",
-      "allow": [
-        {
-          "name": "server-backend",
-          "sidecar": "binaries/server-backend",
-          "args": [
-            "8000"
-          ]
-        }
-      ]
-    }
+    "dialog:default"
   ]
 }

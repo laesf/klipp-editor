@@ -1,6 +1,11 @@
 import { useState, useEffect, useRef } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+
+interface BackendConnection {
+  port: number;
+  token: string;
+}
 
 // INTERFACCIA SEGMENT
 interface Segment {
@@ -11,16 +16,49 @@ interface Segment {
   selected: boolean;
 }
 
+type EditingStyle = "natural" | "dynamic" | "custom";
+
+const EDITING_STYLES: Record<Exclude<EditingStyle, "custom">, {
+  label: string;
+  description: string;
+  maxPause: number;
+  prePad: number;
+  postPad: number;
+  removeFillers: boolean;
+  smartZoom: boolean;
+}> = {
+  natural: {
+    label: "Naturale",
+    description: "Mantiene più respiro tra le frasi e conserva un ritmo conversazionale.",
+    maxPause: 0.9,
+    prePad: 0.18,
+    postPad: 0.38,
+    removeFillers: false,
+    smartZoom: false,
+  },
+  dynamic: {
+    label: "Dinamico",
+    description: "Riduce pause e intercalari per un montaggio più serrato.",
+    maxPause: 0.45,
+    prePad: 0.1,
+    postPad: 0.2,
+    removeFillers: true,
+    smartZoom: true,
+  },
+};
+
 export default function App() {
-  // STATI DELLA SIDEBAR 
+  // STATI DELLA SIDEBAR
+  const [editingStyle, setEditingStyle] = useState<EditingStyle>("dynamic");
   const [removeFillers, setRemoveFillers] = useState(true);
   const [smartZoom, setSmartZoom] = useState(true);
   const [generateSrt, setGenerateSrt] = useState(true);
   const [generateXml, setGenerateXml] = useState(false); // Scelta per Premiere Pro (Opzionale)
+  const [reviewCuts, setReviewCuts] = useState(false);
 
-  const [pauseSlider, setPauseSlider] = useState(0.6);
-  const [prePad, setPrePad] = useState(0.15);
-  const [postPad, setPostPad] = useState(0.35);
+  const [pauseSlider, setPauseSlider] = useState(0.45); // Era 0.6
+  const [prePad, setPrePad] = useState(0.10);           // Era 0.15
+  const [postPad, setPostPad] = useState(0.20);         // Era 0.35
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const [language, setLanguage] = useState("Italiano");
@@ -29,35 +67,101 @@ export default function App() {
   // STATI LOGICI
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [appStep, setAppStep] = useState<"upload" | "processing" | "editor">(
-    "upload"
+    "upload",
   );
   const [segments, setSegments] = useState<Segment[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // STATI UX, SINCRONIZZAZIONE E PREVIEW 
+  // STATI UX, SINCRONIZZAZIONE E PREVIEW
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [videoDuration, setVideoDuration] = useState<number>(0);
   const [renderProgress, setRenderProgress] = useState<number>(0);
+  const [renderStatus, setRenderStatus] = useState("Avvio del motore locale…");
+  const [backendConnection, setBackendConnection] = useState<BackendConnection | null>(null);
+  const [backendError, setBackendError] = useState<string | null>(null);
   const [isTranscriptVisible, setIsTranscriptVisible] = useState(true); // Pannello a comparsa cinetica
 
   const videoRef = useRef<HTMLVideoElement>(null);
 
-  // PROGRESSO DI RENDERING DAL BACKEND
+  const activeSegmentRef = useRef<HTMLDivElement>(null);
+
+  // Trova l'ID del segmento attualmente in riproduzione
+  const activeSegment = segments.find(
+    (seg) => currentTime >= seg.start && currentTime <= seg.end
+  );
+  const activeSegmentId = activeSegment ? activeSegment.id : null;
+
+  // L'Effetto Cinematografico: scrolla morbido verso il centro
   useEffect(() => {
-    let interval: any;
-    if (appStep === "processing") {
+    if (activeSegmentRef.current) {
+      activeSegmentRef.current.scrollIntoView({
+        behavior: "smooth",
+        block: "center", // Mantiene la frase focalizzata a metà schermo
+      });
+    }
+  }, [activeSegmentId]); // La magia: si attiva SOLO quando la frase cambia ID
+
+  // Il server locale viene avviato da Rust insieme all'app e pubblica una porta
+  // temporanea e un token valido solo per questa sessione.
+  useEffect(() => {
+    let cancelled = false;
+    const connect = async () => {
+      try {
+        const connection = await invoke<BackendConnection>("backend_connection");
+        const base = `http://127.0.0.1:${connection.port}`;
+        let lastError: unknown;
+        for (let attempt = 0; attempt < 40 && !cancelled; attempt += 1) {
+          try {
+            const response = await fetch(`${base}/health`, {
+              headers: { Authorization: `Bearer ${connection.token}` },
+            });
+            if (response.ok) {
+              setBackendConnection(connection);
+              setBackendError(null);
+              setRenderStatus("Motore pronto");
+              return;
+            }
+            lastError = new Error(`HTTP ${response.status}`);
+          } catch (error) {
+            lastError = error;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+        if (!cancelled) {
+          setBackendError(`Il motore video non è riuscito ad avviarsi. ${String(lastError ?? "")}`);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setBackendError(`Impossibile inizializzare il motore video: ${String(error)}`);
+        }
+      }
+    };
+    void connect();
+    return () => { cancelled = true; };
+  }, []);
+
+  // PROGRESSO DI ANALISI E RENDERING DAL BACKEND
+  useEffect(() => {
+    let interval: ReturnType<typeof setInterval> | undefined;
+    if (appStep === "processing" && backendConnection) {
+      const base = `http://127.0.0.1:${backendConnection.port}`;
       interval = setInterval(async () => {
         try {
-          const res = await fetch("http://127.0.0.1:8000/progress");
+          const res = await fetch(`${base}/progress`, {
+            headers: { Authorization: `Bearer ${backendConnection.token}` },
+          });
           const data = await res.json();
-          setRenderProgress(data.progress * 100);
+          if (res.ok) {
+            setRenderProgress(typeof data.progress === "number" ? data.progress * 100 : 0);
+            setRenderStatus(data.status || "Elaborazione in corso…");
+          }
         } catch (e) {}
       }, 500);
     } else {
       setRenderProgress(0);
     }
-    return () => clearInterval(interval);
-  }, [appStep]);
+    return () => { if (interval) clearInterval(interval); };
+  }, [appStep, backendConnection]);
 
   // SELEZIONE DEL FILE VIDEO LOCALE
   const handleSelectFile = async () => {
@@ -67,25 +171,57 @@ export default function App() {
         title: "Seleziona un video per Klipp",
         filters: [{ name: "Video", extensions: ["mp4", "mov", "mkv"] }],
       });
-      if (selected) {
-        setSelectedFile(selected as string);
+      const selectedPath = Array.isArray(selected) ? selected[0] : selected;
+      if (selectedPath) {
+        await invoke("allow_media_file", { path: selectedPath });
+        setSelectedFile(selectedPath);
+        setSegments([]);
+        setVideoDuration(0);
+        setCurrentTime(0);
         setErrorMsg(null);
       }
     } catch (err) {
       console.error(err);
+      setErrorMsg((err as Error).message || "Non riesco ad aprire il video selezionato.");
     }
   };
 
   // AVVIO PROCESSO (WHISPER BACKEND)
   const handleStartIA = async () => {
-    if (!selectedFile) return;
+    if (!selectedFile || !backendConnection) return;
+    let analyzedSegments: Segment[] | null = null;
+    let exportPath: string | null = null;
+    if (!reviewCuts) {
+      try {
+        const sourceName = selectedFile.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") || "video";
+        exportPath = await save({
+          title: "Scegli dove salvare il video montato",
+          filters: [{ name: "Video", extensions: ["mp4"] }],
+          defaultPath: `${sourceName}_klipp.mp4`,
+        });
+        if (!exportPath) return;
+        const normalizedSource = selectedFile.replace(/\\/g, "/").toLocaleLowerCase();
+        const normalizedOutput = exportPath.replace(/\\/g, "/").toLocaleLowerCase();
+        if (normalizedSource === normalizedOutput) {
+          setErrorMsg("Scegli un percorso diverso dal video originale.");
+          return;
+        }
+      } catch (err) {
+        setErrorMsg((err as Error).message || "Non riesco ad aprire la finestra di salvataggio.");
+        return;
+      }
+    }
     setAppStep("processing");
     setErrorMsg(null);
+    setRenderStatus("Preparazione analisi…");
 
     try {
-      const response = await fetch("http://127.0.0.1:8000/analyze", {
+      const response = await fetch(`http://127.0.0.1:${backendConnection.port}/analyze`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${backendConnection.token}`,
+        },
         body: JSON.stringify({
           video_path: selectedFile,
           language: language,
@@ -103,16 +239,50 @@ export default function App() {
       }
 
       const data = await response.json();
-      setSegments(data.segments);
-      setAppStep("editor");
+      analyzedSegments = data.segments as Segment[];
+      setSegments(analyzedSegments);
+      if (reviewCuts) {
+        setAppStep("editor");
+        return;
+      }
+
+      if (!exportPath) throw new Error("Percorso di esportazione mancante.");
+      setRenderStatus("Creazione del montaggio…");
+      const exportResponse = await fetch(`http://127.0.0.1:${backendConnection.port}/export`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${backendConnection.token}`,
+        },
+        body: JSON.stringify({
+          video_path: selectedFile,
+          export_path: exportPath,
+          segments: analyzedSegments,
+          generate_srt: generateSrt,
+          generate_xml: generateXml,
+          apply_zoom: smartZoom,
+        }),
+      });
+      if (!exportResponse.ok) {
+        const errorData = await exportResponse.json();
+        throw new Error(errorData.detail || "Errore durante l'esportazione.");
+      }
+      const exportData = await exportResponse.json();
+      alert(exportData.message);
+      setAppStep("upload");
+      setSelectedFile(null);
+      setSegments([]);
+      setVideoDuration(0);
+      setCurrentTime(0);
     } catch (err) {
       setErrorMsg((err as Error).message);
-      setAppStep("upload");
+      setAppStep(analyzedSegments ? "editor" : "upload");
     }
   };
 
   // AVVIO ESPORTAZIONE E RENDERING FINALE
   const handleExport = async () => {
+    if (!backendConnection || !selectedFile) return;
     try {
       // 1. Si apre la finestra di salvataggio prima di toccare il backend
       const exportPath = await save({
@@ -121,15 +291,19 @@ export default function App() {
         defaultPath: "video_klipp.mp4",
       });
 
-      // Se l'utente chiude la finestra o fa "Annulla", si ferma 
+      // Se l'utente chiude la finestra o fa "Annulla", si ferma
       if (!exportPath) return;
 
       // 2. Se ha scelto un percorso, si fa partire la schermata di caricamento
       setAppStep("processing");
+      setRenderStatus("Preparazione esportazione…");
 
-      const response = await fetch("http://127.0.0.1:8000/export", {
+      const response = await fetch(`http://127.0.0.1:${backendConnection.port}/export`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${backendConnection.token}`,
+        },
         body: JSON.stringify({
           video_path: selectedFile,
           export_path: exportPath, // Si invia il percorso scelto a Python
@@ -150,16 +324,38 @@ export default function App() {
       setAppStep("upload");
       setSelectedFile(null);
       setSegments([]);
+      setVideoDuration(0);
+      setCurrentTime(0);
     } catch (err) {
       alert((err as Error).message);
       setAppStep("editor");
     }
   };
 
+  const chooseEditingStyle = (style: EditingStyle) => {
+    setEditingStyle(style);
+    if (style === "custom") return;
+    const preset = EDITING_STYLES[style];
+    setPauseSlider(preset.maxPause);
+    setPrePad(preset.prePad);
+    setPostPad(preset.postPad);
+    setRemoveFillers(preset.removeFillers);
+    setSmartZoom(preset.smartZoom);
+  };
+
+  const cancelEditing = () => {
+    setAppStep("upload");
+    setSelectedFile(null);
+    setSegments([]);
+    setVideoDuration(0);
+    setCurrentTime(0);
+    setErrorMsg(null);
+  };
+
   // FUNZIONI DI TIMELINE
   const toggleSegment = (id: number) => {
-    setSegments(
-      segments.map((seg) =>
+    setSegments((current) =>
+      current.map((seg) =>
         seg.id === id ? { ...seg, selected: !seg.selected } : seg,
       ),
     );
@@ -177,6 +373,7 @@ export default function App() {
     (acc, seg) => (seg.selected ? acc + (seg.end - seg.start) : acc),
     0,
   );
+  const hasSelectedSegments = segments.some((segment) => segment.selected);
   const timeSaved =
     videoDuration > 0 ? Math.max(0, videoDuration - totalSelectedDuration) : 0;
   const percentSaved =
@@ -194,29 +391,45 @@ export default function App() {
               </h1>
             </div>
 
-            {/* BOX STATISTICHE, efficienza edit live */}
-            {appStep as "editor" && videoDuration > 0 && (
-              <div className="p-4 bg-bg-glass/60 rounded-xl border border-border-glass animate-in fade-in duration-300">
-                <h4 className="text-[10px] font-bold tracking-widest text-accent uppercase mb-2">
-                  Efficienza Taglio
-                </h4>
-                <div className="space-y-1">
-                  <div className="text-2xl font-black text-text-primary">
-                    {timeSaved.toFixed(1)}s{" "}
-                    <span className="text-xs font-normal text-text-secondary">
-                      tagliati
-                    </span>
-                  </div>
-                  <p className="text-xs text-text-secondary font-medium">
-                    Hai rimosso il{" "}
-                    <span className="text-accent font-bold">
-                      {percentSaved.toFixed(0)}%
-                    </span>{" "}
-                    del video originale.
-                  </p>
-                </div>
+            <div className="space-y-3">
+              <h2 className="text-[10px] font-bold tracking-widest text-text-tertiary uppercase">
+                Stile di montaggio
+              </h2>
+              <div className="grid grid-cols-3 gap-2" role="group" aria-label="Stile di montaggio">
+                {(["natural", "dynamic", "custom"] as EditingStyle[]).map((style) => {
+                  const label = style === "custom" ? "Manuale" : EDITING_STYLES[style].label;
+                  return (
+                    <button
+                      key={style}
+                      type="button"
+                      aria-pressed={editingStyle === style}
+                      onClick={() => chooseEditingStyle(style)}
+                      className={`rounded-lg border px-2 py-2 text-xs font-semibold transition-colors ${editingStyle === style ? "border-accent bg-accent/15 text-accent" : "border-border-glass text-text-secondary hover:bg-bg-glass"}`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
               </div>
-            )}
+              <p className="text-xs leading-relaxed text-text-secondary">
+                {editingStyle === "custom"
+                  ? "Regola liberamente i controlli qui sotto."
+                  : EDITING_STYLES[editingStyle].description}
+              </p>
+            </div>
+
+            <label className="flex items-start gap-3 rounded-xl border border-border-glass bg-bg-glass/30 p-3 text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                checked={reviewCuts}
+                onChange={(event) => setReviewCuts(event.target.checked)}
+                className="mt-0.5 accent-accent"
+              />
+              <span>
+                <span className="block font-semibold text-text-primary">Rivedi i tagli prima dell’export</span>
+                <span className="mt-1 block text-xs leading-relaxed text-text-secondary">Se disattivato, Klipp crea direttamente il video dopo l’analisi.</span>
+              </span>
+            </label>
 
             <div className="space-y-4">
               <h2 className="text-[10px] font-bold tracking-widest text-text-tertiary uppercase">
@@ -237,7 +450,7 @@ export default function App() {
                   type="checkbox"
                   className="hidden"
                   checked={removeFillers}
-                  onChange={(e) => setRemoveFillers(e.target.checked)}
+                  onChange={(e) => { setEditingStyle("custom"); setRemoveFillers(e.target.checked); }}
                 />
               </label>
 
@@ -256,7 +469,7 @@ export default function App() {
                   type="checkbox"
                   className="hidden"
                   checked={smartZoom}
-                  onChange={(e) => setSmartZoom(e.target.checked)}
+                  onChange={(e) => { setEditingStyle("custom"); setSmartZoom(e.target.checked); }}
                 />
               </label>
 
@@ -357,7 +570,7 @@ export default function App() {
                       step="0.1"
                       value={pauseSlider}
                       onChange={(e) =>
-                        setPauseSlider(parseFloat(e.target.value))
+                        { setEditingStyle("custom"); setPauseSlider(parseFloat(e.target.value)); }
                       }
                       className="w-full h-1 bg-bg-glass accent-accent rounded-lg appearance-none cursor-pointer"
                     />
@@ -373,7 +586,7 @@ export default function App() {
                       max="0.40"
                       step="0.02"
                       value={prePad}
-                      onChange={(e) => setPrePad(parseFloat(e.target.value))}
+                      onChange={(e) => { setEditingStyle("custom"); setPrePad(parseFloat(e.target.value)); }}
                       className="w-full h-1 bg-bg-glass accent-accent rounded-lg appearance-none cursor-pointer"
                     />
                   </div>
@@ -388,7 +601,7 @@ export default function App() {
                       max="0.60"
                       step="0.05"
                       value={postPad}
-                      onChange={(e) => setPostPad(parseFloat(e.target.value))}
+                      onChange={(e) => { setEditingStyle("custom"); setPostPad(parseFloat(e.target.value)); }}
                       className="w-full h-1 bg-bg-glass accent-accent rounded-lg appearance-none cursor-pointer"
                     />
                   </div>
@@ -420,7 +633,7 @@ export default function App() {
                 </div>
                 <h3 className="text-2xl font-bold text-text-primary mb-2">
                   {selectedFile
-                    ? selectedFile.split("/").pop()
+                    ? selectedFile.split(/[\\/]/).pop()
                     : "Importa la tua clip video"}
                 </h3>
                 <p className="text-sm text-text-secondary font-medium">
@@ -439,15 +652,21 @@ export default function App() {
               <div className="mt-8 w-full max-w-md">
                 <button
                   onClick={handleStartIA}
-                  disabled={!selectedFile}
+                  disabled={!selectedFile || !backendConnection}
                   className={`relative w-full h-14 text-bg-base text-lg font-bold rounded-xl overflow-hidden transition-all duration-300 ${
-                    selectedFile
+                    selectedFile && backendConnection
                       ? "bg-accent cursor-pointer hover:shadow-[0_0_40px_rgba(220,195,170,0.3)]"
                       : "bg-text-tertiary cursor-not-allowed opacity-50"
                   }`}
                 >
-                  Avvia
+                  {backendConnection ? "Crea il video automaticamente" : "Avvio motore…"}
                 </button>
+                {backendError && (
+                  <p role="alert" className="mt-3 text-center text-sm text-danger">{backendError}</p>
+                )}
+                <p className="mt-3 text-center text-xs text-text-tertiary">
+                  Scegli il percorso di salvataggio e Klipp farà il resto. La prima analisi scarica il modello vocale; video e audio restano sul tuo computer.
+                </p>
               </div>
             </>
           )}
@@ -459,13 +678,13 @@ export default function App() {
               <h2 className="text-2xl font-bold text-text-primary">
                 Elaborazione in corso...
               </h2>
-              <p className="text-text-secondary mt-2 text-center">
-                Sto lavorando al tuo video.
+                <p className="text-text-secondary mt-2 text-center">
+                {renderStatus}
               </p>
               {renderProgress > 0 && (
                 <div className="w-full mt-10 space-y-2 animate-in fade-in slide-in-from-bottom-2">
                   <div className="flex justify-between text-xs font-bold text-text-secondary uppercase tracking-widest">
-                    <span>Rendering Finale</span>
+                    <span className="max-w-[75%] truncate">{renderStatus}</span>
                     <span className="text-accent">
                       {renderProgress.toFixed(0)}%
                     </span>
@@ -484,6 +703,11 @@ export default function App() {
           {/* FASE 3: EDITOR CON PANNELLO A SCOMPARSA ANIMATED */}
           {appStep === "editor" && (
             <div className="w-full h-[75vh] flex bg-bg-elevated border border-border-glass rounded-3xl overflow-hidden animate-in fade-in slide-in-from-bottom-8 duration-500 shadow-2xl relative">
+              {errorMsg && (
+                <div role="alert" className="absolute top-3 left-1/2 -translate-x-1/2 z-40 max-w-[90%] rounded-lg border border-danger bg-bg-base px-4 py-2 text-sm text-danger shadow-xl">
+                  {errorMsg}
+                </div>
+              )}
               {/* COLONNA SINISTRA: MONITOR VIDEO */}
               <div
                 className={`bg-black flex flex-col justify-center items-center relative transition-all duration-500 ease-in-out ${
@@ -509,6 +733,18 @@ export default function App() {
                 <div className="absolute top-4 left-4 bg-bg-glass/80 backdrop-blur-md px-3 py-1 rounded-md border border-border-glass text-xs font-mono text-accent shadow-lg pointer-events-none">
                   Monitor Anteprima
                 </div>
+                {videoDuration > 0 && (
+                  <div className="absolute top-4 right-16 bg-bg-elevated/80 backdrop-blur-md px-3 py-1.5 rounded-lg border border-border-glass shadow-xl pointer-events-none flex items-center gap-2">
+                    <div className="w-2 h-2 rounded-full bg-accent animate-pulse" />
+                    <span className="text-xs font-mono text-text-primary">
+                      Taglio:{" "}
+                      <strong className="text-accent">
+                        -{percentSaved.toFixed(0)}%
+                      </strong>{" "}
+                      ({timeSaved.toFixed(1)}s)
+                    </span>
+                  </div>
+                )}
                 {/* Pulsante freccia fluttuante sul bordo del video */}
                 <button
                   onClick={() => setIsTranscriptVisible(!isTranscriptVisible)}
@@ -551,10 +787,11 @@ export default function App() {
                   {segments.map((seg) => {
                     // Controllo Highlight attivo al millisecondo corrispondente
                     const isActive =
-                      currentTime >= seg.start && currentTime <= seg.end;
+                      activeSegmentId === seg.id;
                     return (
                       <div
                         key={seg.id}
+                        ref={isActive ? activeSegmentRef : null} // <--- 3. IL GANCIO AGGIUNTO QUI
                         className={`flex items-start gap-3 p-4 rounded-xl transition-all duration-200 border ${isActive ? "bg-accent/10 border-accent ring-1 ring-accent shadow-[0_0_15px_rgba(220,195,170,0.15)]" : seg.selected ? "bg-bg-glass border-border-glass" : "bg-transparent border-transparent opacity-30"}`}
                       >
                         <input
@@ -596,16 +833,17 @@ export default function App() {
 
                 <div className="p-5 border-t border-border-glass bg-bg-glass/30 flex gap-3 shrink-0">
                   <button
-                    onClick={() => setAppStep("upload")}
+                    onClick={cancelEditing}
                     className="px-5 py-3 rounded-xl border border-border-glass text-text-secondary hover:text-text-primary hover:bg-bg-glass transition-colors cursor-pointer text-sm font-bold"
                   >
                     Annulla
                   </button>
                   <button
                     onClick={handleExport}
-                    className="flex-1 py-3 bg-accent text-bg-base font-bold rounded-xl hover:shadow-[0_0_20px_rgba(220,195,170,0.4)] transition-all cursor-pointer text-sm"
+                    disabled={!hasSelectedSegments}
+                    className={`flex-1 py-3 font-bold rounded-xl transition-all text-sm ${hasSelectedSegments ? "bg-accent text-bg-base hover:shadow-[0_0_20px_rgba(220,195,170,0.4)] cursor-pointer" : "bg-bg-glass text-text-tertiary cursor-not-allowed"}`}
                   >
-                    Avvia Rendering Finale
+                    {hasSelectedSegments ? "Esporta video" : "Seleziona almeno una frase"}
                   </button>
                 </div>
               </div>

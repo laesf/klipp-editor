@@ -1,7 +1,5 @@
-# Tauri + React + Typescript
+# Klipp desktop client
 
-This template should help get you started developing with Tauri, React and Typescript in Vite.
+This folder contains the React and Tauri desktop client. The root [README](../README.md) has the development, local build, and release instructions for Windows and macOS.
 
-## Recommended IDE Setup
-
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+During `tauri dev`, Rust launches the Python API from `../backend`. Release installers include a platform-native sidecar, so end users do not need Python or Node.js installed.
