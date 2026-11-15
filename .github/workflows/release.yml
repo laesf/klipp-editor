@@ -1,74 +1,125 @@
-name: Build and Release Klipp Windows
+name: Build Klipp desktop installers
 
 on:
   push:
     tags:
-      - 'v*' # Si attiva solo quando fai il push di una tag che inizia per "v" (es. v1.0.0)
+      - "v*"
 
-# Permette a Tauri di creare la release e caricare l'eseguibile su GitHub alla fine
 permissions:
   contents: write
 
 jobs:
-  build-windows:
-    runs-on: windows-latest
-    
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+          - name: macOS Intel
+            os: macos-15-intel
+            target: x86_64-apple-darwin
+            bundles: dmg
+          - name: macOS Apple Silicon
+            os: macos-15
+            target: aarch64-apple-darwin
+            bundles: dmg
+
     steps:
-      - name: Checkout del codice
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
 
-      - name: Setup Python
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
 
-      - name: Setup Rust
+      - name: Check release version
+        run: python backend/check_release_version.py ${{ github.ref_name }}
+
+      - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-pc-windows-msvc
+          targets: ${{ matrix.target }}
 
-      - name: Compilazione Backend Python (Sidecar)
+      - name: Install Python build dependencies
+        run: python -m pip install -r backend/requirements.txt
+
+      - name: Install frontend dependencies
+        run: npm ci --prefix frontend
+
+      - name: Build native Python sidecar
+        run: python backend/build_sidecar.py --target ${{ matrix.target }}
+
+      - name: Prepare Windows code signing
+        if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
-          cd backend
-          
-          # 1. Installazione pip
-          python -m pip install --upgrade pip
-          
-          # 2. Installazione dipendenze, incluso PyInstaller
-          python -m pip install fastapi uvicorn moviepy faster-whisper imageio-ffmpeg PyInstaller
-          
-          # 3. Compilazione
-          python -m PyInstaller --name server --onefile --clean --copy-metadata imageio --collect-all faster_whisper --hidden-import faster_whisper server.py
-          
-          # 4. Verifica che l'exe sia stato creato
-          if (-Not (Test-Path "dist/server.exe")) {
-              throw "ERRORE CRITICO: PyInstaller è terminato, ma dist/server.exe non esiste! Controlla i log sopra per l'errore."
+          if (-not $env:WINDOWS_CERTIFICATE -or -not $env:WINDOWS_CERTIFICATE_PASSWORD) {
+            throw "Set WINDOWS_CERTIFICATE and WINDOWS_CERTIFICATE_PASSWORD before creating a public Windows release."
           }
-          
-          # 5. Se tutto è andato bene, sposta il file per Tauri
-          New-Item -ItemType Directory -Force -Path "../frontend/src-tauri/binaries"
-          Copy-Item "dist/server.exe" -Destination "../frontend/src-tauri/binaries/server-backend-x86_64-pc-windows-msvc.exe"
+          $certificatePath = Join-Path $env:RUNNER_TEMP "klipp-signing.pfx"
+          [IO.File]::WriteAllBytes($certificatePath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          $certificate = Import-PfxCertificate -FilePath $certificatePath -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          if (-not $certificate) { throw "Unable to import the Windows signing certificate." }
+          $config = @{
+            bundle = @{
+              windows = @{
+                certificateThumbprint = $certificate.Thumbprint
+                digestAlgorithm = "sha256"
+                timestampUrl = "http://timestamp.digicert.com"
+              }
+            }
+          }
+          $json = $config | ConvertTo-Json -Depth 5
+          [IO.File]::WriteAllText("frontend/src-tauri/tauri.windows.conf.json", $json, [Text.UTF8Encoding]::new($false))
 
-      - name: Installazione Dipendenze Frontend
+      - name: Verify macOS signing and notarization credentials
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          cd frontend
-          npm install
+          for key in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!key}" ]; then echo "Missing required release secret: $key"; exit 1; fi
+          done
 
-      - name: Build Tauri App e Release
+      - name: Build installer and create draft release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           projectPath: frontend
-          tagName: app-v__VERSION__
-          releaseName: 'Klipp v__VERSION__'
-          releaseBody: 'Nuova release di Klipp per Windows'
+          tagName: ${{ github.ref_name }}
+          releaseName: "Klipp ${{ github.ref_name }}"
+          releaseBody: "Installers Windows e macOS per Klipp."
           releaseDraft: true
           prerelease: false
-          args: --target x86_64-pc-windows-msvc
+          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}

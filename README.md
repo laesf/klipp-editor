@@ -1,0 +1,79 @@
+# Klipp
+
+Klipp is a desktop video editor for Windows and macOS. Choose a Natural or Dynamic editing style, or customize the editing controls, then Klipp transcribes the speech locally and automatically exports a finished MP4. You can optionally review the proposed cuts first, create SRT subtitles, or export a Premiere Pro compatible XML sequence. Its automatic edits are based on speech, pauses, and filler words; it does not yet select scenes or shots by visual content.
+
+Video and audio are processed on the user's computer. The selected Whisper model is downloaded from Hugging Face the first time it is needed and remains in the local model cache. The first analysis therefore needs an internet connection; later analyses can use the cached model offline.
+
+## Development
+
+Requirements: Node.js 22, Rust stable, Python 3.11, and the native build tools required by Tauri for the current operating system.
+
+Install the backend dependencies:
+
+```sh
+python3 -m venv backend/.venv
+source backend/.venv/bin/activate
+python -m pip install -r backend/requirements.txt
+```
+
+On Windows PowerShell, activate the environment with:
+
+```powershell
+backend\.venv\Scripts\Activate.ps1
+python -m pip install -r backend/requirements.txt
+```
+
+Then start the desktop app:
+
+```sh
+cd frontend
+npm ci
+npm run tauri dev
+```
+
+The Rust host starts the Python API for development. A release build bundles a native sidecar, so users do not need Python, Node.js, or Rust installed.
+
+## Build a local installer
+
+Run from the repository root in a terminal with the Python dependencies installed. Build the sidecar for the same operating system and architecture as the Tauri app.
+
+Windows x64:
+
+```powershell
+python backend/build_sidecar.py --target x86_64-pc-windows-msvc
+cd frontend
+npm ci
+npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis
+```
+
+macOS Apple Silicon:
+
+```sh
+python backend/build_sidecar.py --target aarch64-apple-darwin
+cd frontend
+npm ci
+npm run tauri build -- --target aarch64-apple-darwin --bundles dmg
+```
+
+For an Intel Mac, use `x86_64-apple-darwin`. Native macOS sidecar builds should be produced on a Mac of the matching architecture.
+
+## Tagged releases
+
+Pushing a `v*` tag builds a Windows x64 installer, a macOS Intel DMG, and a macOS Apple Silicon DMG. GitHub creates a draft release for review. The workflow requires signing credentials and stops if they are missing; unsigned desktop installers are not suitable for a public paid release.
+
+Configure these GitHub Actions secrets:
+
+| Secret | Purpose |
+| --- | --- |
+| `WINDOWS_CERTIFICATE` | Base64 encoded Authenticode PFX certificate |
+| `WINDOWS_CERTIFICATE_PASSWORD` | Password for the PFX certificate |
+| `APPLE_CERTIFICATE` | Base64 encoded Developer ID Application `.p12` certificate |
+| `APPLE_CERTIFICATE_PASSWORD` | Password for the `.p12` certificate |
+| `APPLE_SIGNING_IDENTITY` | Full Developer ID Application identity name |
+| `APPLE_ID` | Apple Developer account email |
+| `APPLE_PASSWORD` | App-specific Apple password |
+| `APPLE_TEAM_ID` | Apple Developer Team ID |
+
+## Release checks still requiring real machines
+
+Before publishing a release, install each generated package on a clean Windows machine, an Intel Mac, and an Apple Silicon Mac. Exercise first-run model download, offline startup after the model is cached, video preview, edits around fillers, MP4/SRT export, and XML import in the supported Premiere Pro versions. Code signing and notarization also need to be confirmed from the downloaded release artifacts.
