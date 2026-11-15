@@ -18,6 +18,9 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 
+# Benchmark recordings
+benchmarks/asr/.cache/
+
 # Installers
 *.dmg
 *.exe
