@@ -85,7 +85,9 @@ class SemanticVideoEngine:
         model_size: str = "base",
         language: str = "it",
         should_cancel: Callable[[], bool] | None = None,
+        on_progress: Callable[[float], None] | None = None,
     ) -> Transcript:
+        """Transcribe 16 kHz mono audio, reporting the fraction of it processed."""
         model = cls._get_or_load_model(model_size)
         raw_segments, _ = model.transcribe(
             audio,
@@ -95,12 +97,15 @@ class SemanticVideoEngine:
             condition_on_previous_text=False,
             language=language if language != "auto" else None,
         )
-        # Transcription runs lazily while the generator is consumed, which makes
-        # each segment a natural cancellation point.
+        # Transcription runs lazily while the generator is consumed, so each
+        # segment is a natural point to report progress and to cancel.
+        duration = len(audio) / SAMPLE_RATE
         transcript = []
         for raw_segment in raw_segments:
             if should_cancel is not None and should_cancel():
                 raise JobCancelled
+            if on_progress is not None and duration > 0:
+                on_progress(min(1.0, raw_segment.end / duration))
             transcript.append(
                 [
                     Word(word.word, max(0.0, float(word.start)), max(0.0, float(word.end)))

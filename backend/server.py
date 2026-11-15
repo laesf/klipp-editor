@@ -179,12 +179,13 @@ def _transcribe(path: Path, req: AnalyzeRequest) -> tuple[Transcript, float, np.
     _set_job_state("Estrazione audio…", 0.05)
     audio = decode_audio(str(path), sampling_rate=SAMPLE_RATE)
     _raise_if_cancelled()
-    _set_indeterminate_state("Caricamento modello e trascrizione…")
+    _set_indeterminate_state("Caricamento del modello vocale…")
     transcript = SemanticVideoEngine.transcribe(
         audio,
         model_size=req.model_size,
         language=_language_code(req.language),
         should_cancel=_cancel_requested.is_set,
+        on_progress=lambda fraction: _set_job_state("Trascrizione…", 0.1 + 0.85 * fraction),
     )
     _transcripts[key] = (transcript, len(audio) / SAMPLE_RATE, loudness_envelope(audio))
     if len(_transcripts) > _TRANSCRIPT_CACHE_SIZE:

@@ -207,6 +207,15 @@ def test_transcribe_passes_language_to_whisper(transcript, silence):
     assert model.options["language"] is None
 
 
+def test_transcribe_reports_progress_through_the_audio(transcript, silence):
+    transcript([[("Uno", 1.0, 2.5)], [("Due", 4.0, 5.0)], [("Tre", 9.0, 10.0)]])
+    progress = []
+
+    SemanticVideoEngine.transcribe(silence, on_progress=progress.append)
+
+    assert progress == [pytest.approx(0.25), pytest.approx(0.5), pytest.approx(1.0)]
+
+
 def test_transcribe_stops_when_cancelled(transcript, silence):
     consumed = []
     transcript(

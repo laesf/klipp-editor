@@ -29,7 +29,7 @@ class FakeWhisperModel:
             for words in self.segments:
                 if self.on_segment is not None:
                     self.on_segment()
-                yield SimpleNamespace(words=words)
+                yield SimpleNamespace(words=words, end=words[-1].end if words else 0.0)
 
         return segments(), None
 
