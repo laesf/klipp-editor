@@ -143,4 +143,6 @@ def export_premiere_xml(
 
     tree = ET.ElementTree(root)
     ET.indent(tree, space="  ")
-    tree.write(output_path, encoding="UTF-8", xml_declaration=True, doctype="xmeml")
+    with open(output_path, "wb") as output:
+        output.write(b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n')
+        tree.write(output, encoding="UTF-8", xml_declaration=False)
