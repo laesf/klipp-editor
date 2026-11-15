@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from faster_whisper import WhisperModel
+from faster_whisper import BatchedInferencePipeline, WhisperModel
 import numpy as np
 
 SAMPLE_RATE = 16000
@@ -55,6 +55,11 @@ class SemanticVideoEngine:
     SPEECH_BELOW_PEAK = 10 ** (-20 / 20)
     MIN_SPEECH_LEVEL = 10 ** (-60 / 20)
 
+    # Decoding a few speech chunks at a time roughly halves transcription time
+    # on CPU with the same accuracy; larger batches barely add speed but need
+    # much more memory (+1.7 GB for medium at 4, +3 GB at 8).
+    BATCH_SIZE = 4
+
     _loaded_model = None
     _loaded_model_dir: str | None = None
 
@@ -69,7 +74,7 @@ class SemanticVideoEngine:
             gc.collect()
         # CUDA libraries are not bundled with the app, so "auto" would pick a
         # GPU on NVIDIA machines and then fail to load cuBLAS/cuDNN.
-        cls._loaded_model = WhisperModel(model_dir, device="cpu", compute_type="auto")
+        cls._loaded_model = BatchedInferencePipeline(WhisperModel(model_dir, device="cpu", compute_type="auto"))
         cls._loaded_model_dir = model_dir
         return cls._loaded_model
 
@@ -91,6 +96,7 @@ class SemanticVideoEngine:
         model = cls._get_or_load_model(model_dir)
         raw_segments, _ = model.transcribe(
             audio,
+            batch_size=cls.BATCH_SIZE,
             beam_size=5,
             word_timestamps=True,
             vad_filter=True,

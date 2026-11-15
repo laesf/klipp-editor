@@ -197,11 +197,12 @@ def test_transcribe_keeps_whisper_segments_and_clamps_timestamps(transcript, sil
     ]
 
 
-def test_transcribe_passes_language_to_whisper(transcript, silence):
+def test_transcribe_passes_language_and_batch_size_to_whisper(transcript, silence):
     model = transcript([[("Hello", 1.0, 1.4)]])
 
     SemanticVideoEngine.transcribe(silence, "model", language="en")
     assert model.options["language"] == "en"
+    assert model.options["batch_size"] == SemanticVideoEngine.BATCH_SIZE
 
     SemanticVideoEngine.transcribe(silence, "model", language="auto")
     assert model.options["language"] is None
