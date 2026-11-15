@@ -8,20 +8,23 @@ Video and audio are processed on the user's computer. The selected Whisper model
 
 Requirements: Node.js 22, Rust stable, Python 3.11, and the native build tools required by Tauri for the current operating system.
 
-Install the backend dependencies:
+Install the backend dependencies in a virtual environment at the repository root:
 
 ```sh
-python3 -m venv backend/.venv
-source backend/.venv/bin/activate
+python3 -m venv .venv
+source .venv/bin/activate
 python -m pip install -r backend/requirements.txt
 ```
 
-On Windows PowerShell, activate the environment with:
+On Windows PowerShell:
 
 ```powershell
-backend\.venv\Scripts\Activate.ps1
+py -3.11 -m venv .venv
+.venv\Scripts\Activate.ps1
 python -m pip install -r backend/requirements.txt
 ```
+
+In development on macOS the Rust host runs the API with `.venv/bin/python`; on Windows it uses the `python` on `PATH`, so start the app from the activated environment.
 
 Then start the desktop app:
 

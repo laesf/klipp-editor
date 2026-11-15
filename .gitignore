@@ -1,12 +1,40 @@
-**/backend/build/
-**/backend/dist/
-**/__pycache__/
-**/*.py[cod]
-frontend/node_modules/
+# Dependencies and virtual environments
+node_modules/
+.venv/
+venv/
+
+# Frontend build output
 frontend/dist/
+
+# Rust and Tauri build output
 frontend/src-tauri/target/
+frontend/src-tauri/gen/
 frontend/src-tauri/binaries/
-.DS_Store
-*.pkg
+
+# Python build output and caches
+backend/build/
+backend/dist/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Installers
+*.dmg
 *.exe
-**/src-tauri/binaries/
+*.msi
+*.pkg
+
+# Signing material and local configuration
+.env
+.env.*
+*.p12
+*.pfx
+*.pem
+*.key
+frontend/src-tauri/tauri.windows.conf.json
+
+# Editors and operating systems
+.DS_Store
+.idea/
+.vscode/
+*.log
