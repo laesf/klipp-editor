@@ -25,7 +25,9 @@ class SemanticVideoEngine:
             cls._loaded_model = None
             cls._loaded_model_size = None
             gc.collect()
-        cls._loaded_model = WhisperModel(model_size, device="auto", compute_type="auto")
+        # CUDA libraries are not bundled with the app, so "auto" would pick a
+        # GPU on NVIDIA machines and then fail to load cuBLAS/cuDNN.
+        cls._loaded_model = WhisperModel(model_size, device="cpu", compute_type="auto")
         cls._loaded_model_size = model_size
         return cls._loaded_model
 
