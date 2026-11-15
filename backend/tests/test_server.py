@@ -1,5 +1,6 @@
 import xml.etree.ElementTree as ET
 
+import av
 import imageio_ffmpeg
 import pytest
 from fastapi.testclient import TestClient
@@ -93,6 +94,17 @@ def test_validates_analysis_input(client, tmp_path):
     assert_idle(client)
 
 
+def test_rejects_unreadable_or_silent_videos(client, tmp_path, video_factory):
+    broken = tmp_path / "broken.mp4"
+    broken.write_bytes(b"not a video")
+    silent = video_factory("silent.mp4", duration=1, audio=False)
+
+    assert client.post("/analyze", json=analyze_request(broken)).status_code == 422
+    assert client.post("/analyze", json=analyze_request(silent)).status_code == 400
+    assert client.post("/export", json=export_request(silent, tmp_path / "out.mp4", [(0.1, 0.5)])).status_code == 400
+    assert_idle(client)
+
+
 def test_analysis_returns_selectable_segments(client, transcript, sample_video):
     transcript([[("Ciao", 0.5, 0.9), ("a", 0.95, 1.0), ("tutti.", 1.05, 1.5)], [("Oggi", 3.0, 3.4)]])
 
@@ -164,6 +176,18 @@ def test_exports_the_selected_segments_with_subtitles_and_xml(client, sample_vid
         "montaggio_premiere.xml",
     ]
     assert_idle(client)
+
+
+def test_exports_rotated_phone_footage_upright(client, video_factory, tmp_path):
+    source = video_factory("portrait.mp4", duration=3, rotation=90)
+    output = tmp_path / "out.mp4"
+
+    response = client.post("/export", json=export_request(source, output, [(0.2, 1.0), (1.5, 2.5)], apply_zoom=True))
+
+    assert response.status_code == 200, response.text
+    with av.open(str(output)) as container:
+        stream = container.streams.video[0]
+        assert (stream.codec_context.width, stream.codec_context.height) == (240, 320)
 
 
 def test_export_rejects_invalid_timelines(client, sample_video, tmp_path):

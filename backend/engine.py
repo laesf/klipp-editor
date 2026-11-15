@@ -4,9 +4,11 @@ import gc
 from bisect import bisect_left
 from collections.abc import Callable
 from typing import Any
-import wave
 
 from faster_whisper import WhisperModel
+import numpy as np
+
+SAMPLE_RATE = 16000
 
 
 class JobCancelled(Exception):
@@ -41,21 +43,9 @@ class SemanticVideoEngine:
         return "".join(char for char in word_str.lower() if char.isalpha())
 
     @classmethod
-    def _filter_segment_words(cls, words: list, remove_fillers: bool) -> list:
-        """Retained for callers that only need the transcript-level filtering."""
-        if not remove_fillers:
-            return words
-        words = [word for word in words if cls._clean_filler(word.word) not in cls.HARD_FILLERS]
-        while words and cls._clean_filler(words[0].word) in cls.SOFT_FILLERS:
-            words = words[1:]
-        while words and cls._clean_filler(words[-1].word) in cls.SOFT_FILLERS:
-            words = words[:-1]
-        return words
-
-    @classmethod
     def calculate_smart_cuts(
         cls,
-        audio_path: str,
+        audio: np.ndarray,
         model_size: str = "base",
         language: str = "it",
         remove_fillers: bool = True,
@@ -67,7 +57,7 @@ class SemanticVideoEngine:
     ) -> list[dict[str, Any]]:
         model = cls._get_or_load_model(model_size)
         raw_segments, _ = model.transcribe(
-            audio_path,
+            audio,
             beam_size=5,
             word_timestamps=True,
             vad_filter=True,
@@ -85,8 +75,7 @@ class SemanticVideoEngine:
         gc.collect()
         if not raw_segments:
             return []
-        with wave.open(audio_path, "rb") as audio_file:
-            audio_duration = audio_file.getnframes() / audio_file.getframerate()
+        audio_duration = len(audio) / SAMPLE_RATE
 
         retained_words = []
         removed_fillers = []

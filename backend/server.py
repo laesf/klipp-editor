@@ -11,12 +11,14 @@ import threading
 from pathlib import Path
 from typing import Literal
 
+import av
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from moviepy import VideoFileClip
+from faster_whisper import decode_audio
 from pydantic import BaseModel, Field
 
-from engine import JobCancelled, SemanticVideoEngine
+from engine import SAMPLE_RATE, JobCancelled, SemanticVideoEngine
+from media import MediaInfo, probe
 from nle_export import export_premiere_xml
 from subtitles import generate_srt
 
@@ -143,6 +145,18 @@ def _output_video(path_value: str, source: Path) -> Path:
     return path
 
 
+def _media_info(path: Path) -> MediaInfo:
+    try:
+        info = probe(path)
+    except (av.FFmpegError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Il video non è leggibile o è danneggiato.") from exc
+    if info.fps <= 0 or info.duration <= 0:
+        raise HTTPException(status_code=422, detail="Il video non ha durata o frame rate validi.")
+    if not info.has_audio:
+        raise HTTPException(status_code=400, detail="Il video non contiene una traccia audio.")
+    return info
+
+
 def _language_code(language: str) -> str:
     return {"Italiano": "it", "English": "en", "Auto-detect": "auto"}[language]
 
@@ -206,35 +220,24 @@ def health():
 @app.post("/analyze")
 def analyze_video(req: AnalyzeRequest):
     _begin_job("Preparazione video…")
-    video = None
     try:
         video_path = _input_video(req.video_path)
-        video = VideoFileClip(str(video_path))
-        if video.audio is None:
-            raise HTTPException(status_code=400, detail="Il video non contiene una traccia audio.")
+        _media_info(video_path)
 
         _set_job_state("Estrazione audio…", 0.05)
-        with tempfile.TemporaryDirectory(prefix="klipp-") as temp_dir:
-            temp_audio = Path(temp_dir) / "audio.wav"
-            video.audio.write_audiofile(
-                str(temp_audio),
-                fps=16000,
-                nbytes=2,
-                ffmpeg_params=["-ac", "1"],
-                logger=None,
-            )
-            _raise_if_cancelled()
-            _set_indeterminate_state("Caricamento modello e trascrizione…")
-            raw_segments = SemanticVideoEngine.calculate_smart_cuts(
-                audio_path=str(temp_audio),
-                model_size=req.model_size,
-                language=_language_code(req.language),
-                remove_fillers=req.remove_fillers,
-                max_pause=req.max_pause,
-                pre_pad=req.pre_pad,
-                post_pad=req.post_pad,
-                should_cancel=_cancel_requested.is_set,
-            )
+        audio = decode_audio(str(video_path), sampling_rate=SAMPLE_RATE)
+        _raise_if_cancelled()
+        _set_indeterminate_state("Caricamento modello e trascrizione…")
+        raw_segments = SemanticVideoEngine.calculate_smart_cuts(
+            audio,
+            model_size=req.model_size,
+            language=_language_code(req.language),
+            remove_fillers=req.remove_fillers,
+            max_pause=req.max_pause,
+            pre_pad=req.pre_pad,
+            post_pad=req.post_pad,
+            should_cancel=_cancel_requested.is_set,
+        )
 
         if not raw_segments:
             raise HTTPException(
@@ -255,15 +258,8 @@ def analyze_video(req: AnalyzeRequest):
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Errore durante l'analisi: {exc}") from exc
     finally:
-        try:
-            if video is not None:
-                try:
-                    video.close()
-                except Exception:
-                    pass
-            gc.collect()
-        finally:
-            _end_job()
+        gc.collect()
+        _end_job()
 
 
 @app.get("/progress")
@@ -474,7 +470,6 @@ def _render_with_fallback(
 @app.post("/export")
 def export_video(req: ExportRequest):
     _begin_job("Preparazione esportazione…")
-    video = None
     temp_paths: list[Path] = []
     try:
         source_path = _input_video(req.video_path)
@@ -483,21 +478,17 @@ def export_video(req: ExportRequest):
         if not selected:
             raise HTTPException(status_code=400, detail="Seleziona almeno un segmento da esportare.")
 
-        video = VideoFileClip(str(source_path))
-        if not video.fps or video.fps <= 0 or not video.duration or video.duration <= 0:
-            raise HTTPException(status_code=422, detail="Il video non ha durata o frame rate validi.")
-        if video.audio is None:
-            raise HTTPException(status_code=400, detail="Il video originale non contiene una traccia audio.")
+        video = _media_info(source_path)
 
         current_time = 0.0
         previous_source_end = 0.0
         montage_segments = []
-        target_width = max(2, int(video.w) - (int(video.w) % 2))
-        target_height = max(2, int(video.h) - (int(video.h) % 2))
+        target_width = max(2, video.width - video.width % 2)
+        target_height = max(2, video.height - video.height % 2)
 
         for segment in selected:
             start = max(0.0, float(segment.start))
-            end = min(float(video.duration), float(segment.end))
+            end = min(video.duration, float(segment.end))
             if start >= video.duration or start >= end:
                 continue
             if montage_segments and start < previous_source_end - 0.001:
@@ -600,12 +591,6 @@ def export_video(req: ExportRequest):
                     path.unlink(missing_ok=True)
                 except OSError:
                     pass
-            if video is not None:
-                try:
-                    video.close()
-                except Exception:
-                    pass
-            gc.collect()
         finally:
             _end_job()
 

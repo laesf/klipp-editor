@@ -1,12 +1,12 @@
 import subprocess
-import wave
 from pathlib import Path
 from types import SimpleNamespace
 
 import imageio_ffmpeg
+import numpy as np
 import pytest
 
-from engine import SemanticVideoEngine
+from engine import SAMPLE_RATE, SemanticVideoEngine
 
 
 class FakeWhisperModel:
@@ -20,7 +20,7 @@ class FakeWhisperModel:
         self.on_segment = on_segment
         self.options = None
 
-    def transcribe(self, audio_path, **options):
+    def transcribe(self, audio, **options):
         self.options = options
 
         def segments():
@@ -45,42 +45,42 @@ def transcript(monkeypatch):
 
 
 @pytest.fixture
-def silent_wav(tmp_path: Path) -> Path:
-    path = tmp_path / "audio.wav"
-    with wave.open(str(path), "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(16000)
-        audio.writeframes(b"\0\0" * 16000 * 10)
+def silence() -> np.ndarray:
+    return np.zeros(SAMPLE_RATE * 10, dtype=np.float32)
+
+
+def make_video(path: Path, *, duration: float = 6, audio: bool = True, rotation: int = 0) -> Path:
+    """Encode a 320x240 test pattern, optionally with a tone and a display rotation."""
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
+    command += ["-f", "lavfi", "-i", f"testsrc2=size=320x240:rate=30:duration={duration}"]
+    if audio:
+        command += ["-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={duration}"]
+    command += ["-c:v", "libx264", "-pix_fmt", "yuv420p"]
+    if audio:
+        command += ["-c:a", "aac", "-shortest"]
+    if not rotation:
+        subprocess.run([*command, str(path)], check=True)
+        return path
+    unrotated = path.with_name(f"{path.stem}-unrotated{path.suffix}")
+    subprocess.run([*command, str(unrotated)], check=True)
+    subprocess.run(
+        [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-display_rotation:v:0", str(rotation),
+         "-i", str(unrotated), "-c", "copy", str(path)],
+        check=True,
+    )
+    unrotated.unlink()
     return path
 
 
 @pytest.fixture(scope="session")
 def sample_video(tmp_path_factory) -> Path:
-    path = tmp_path_factory.mktemp("media") / "sample.mp4"
-    subprocess.run(
-        [
-            imageio_ffmpeg.get_ffmpeg_exe(),
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=size=320x240:rate=30:duration=6",
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=frequency=440:sample_rate=48000:duration=6",
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-shortest",
-            str(path),
-        ],
-        check=True,
-    )
-    return path
+    return make_video(tmp_path_factory.mktemp("media") / "sample.mp4")
+
+
+@pytest.fixture
+def video_factory(tmp_path):
+    def create(name="clip.mp4", **options) -> Path:
+        return make_video(tmp_path / name, **options)
+
+    return create
