@@ -8,15 +8,19 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Literal
 
+import av
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from moviepy import VideoFileClip
+from faster_whisper import decode_audio
+import numpy as np
 from pydantic import BaseModel, Field
 
-from engine import JobCancelled, SemanticVideoEngine
+from engine import SAMPLE_RATE, JobCancelled, SemanticVideoEngine, Transcript, loudness_envelope
+from media import MediaInfo, probe
 from nle_export import export_premiere_xml
 from subtitles import generate_srt
 
@@ -44,6 +48,12 @@ _state_lock = threading.Lock()
 _cancel_requested = threading.Event()
 _current_progress: float | None = 0.0
 _current_status = "Inizializzazione"
+
+# Transcripts of recently analysed files, so trying another editing style on
+# the same video does not run the model again. Only touched while a job holds
+# _job_lock.
+_TRANSCRIPT_CACHE_SIZE = 8
+_transcripts: OrderedDict[tuple, tuple[Transcript, float, np.ndarray]] = OrderedDict()
 
 
 def _set_job_state(status: str, progress: float | None = None) -> None:
@@ -143,6 +153,46 @@ def _output_video(path_value: str, source: Path) -> Path:
     return path
 
 
+def _media_info(path: Path) -> MediaInfo:
+    try:
+        info = probe(path)
+    except (av.FFmpegError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Il video non è leggibile o è danneggiato.") from exc
+    if info.fps <= 0 or info.duration <= 0:
+        raise HTTPException(status_code=422, detail="Il video non ha durata o frame rate validi.")
+    if not info.has_audio:
+        raise HTTPException(status_code=400, detail="Il video non contiene una traccia audio.")
+    return info
+
+
+def _transcript_key(path: Path, req: AnalyzeRequest) -> tuple:
+    stat = path.stat()
+    return (str(path), stat.st_size, stat.st_mtime_ns, req.model_size, req.language)
+
+
+def _transcribe(path: Path, req: AnalyzeRequest) -> tuple[Transcript, float, np.ndarray]:
+    key = _transcript_key(path, req)
+    if key in _transcripts:
+        _transcripts.move_to_end(key)
+        return _transcripts[key]
+
+    _set_job_state("Estrazione audio…", 0.05)
+    audio = decode_audio(str(path), sampling_rate=SAMPLE_RATE)
+    _raise_if_cancelled()
+    _set_indeterminate_state("Caricamento del modello vocale…")
+    transcript = SemanticVideoEngine.transcribe(
+        audio,
+        model_size=req.model_size,
+        language=_language_code(req.language),
+        should_cancel=_cancel_requested.is_set,
+        on_progress=lambda fraction: _set_job_state("Trascrizione…", 0.1 + 0.85 * fraction),
+    )
+    _transcripts[key] = (transcript, len(audio) / SAMPLE_RATE, loudness_envelope(audio))
+    if len(_transcripts) > _TRANSCRIPT_CACHE_SIZE:
+        _transcripts.popitem(last=False)
+    return _transcripts[key]
+
+
 def _language_code(language: str) -> str:
     return {"Italiano": "it", "English": "en", "Auto-detect": "auto"}[language]
 
@@ -206,35 +256,19 @@ def health():
 @app.post("/analyze")
 def analyze_video(req: AnalyzeRequest):
     _begin_job("Preparazione video…")
-    video = None
     try:
         video_path = _input_video(req.video_path)
-        video = VideoFileClip(str(video_path))
-        if video.audio is None:
-            raise HTTPException(status_code=400, detail="Il video non contiene una traccia audio.")
-
-        _set_job_state("Estrazione audio…", 0.05)
-        with tempfile.TemporaryDirectory(prefix="klipp-") as temp_dir:
-            temp_audio = Path(temp_dir) / "audio.wav"
-            video.audio.write_audiofile(
-                str(temp_audio),
-                fps=16000,
-                nbytes=2,
-                ffmpeg_params=["-ac", "1"],
-                logger=None,
-            )
-            _raise_if_cancelled()
-            _set_indeterminate_state("Caricamento modello e trascrizione…")
-            raw_segments = SemanticVideoEngine.calculate_smart_cuts(
-                audio_path=str(temp_audio),
-                model_size=req.model_size,
-                language=_language_code(req.language),
-                remove_fillers=req.remove_fillers,
-                max_pause=req.max_pause,
-                pre_pad=req.pre_pad,
-                post_pad=req.post_pad,
-                should_cancel=_cancel_requested.is_set,
-            )
+        _media_info(video_path)
+        transcript, duration, loudness = _transcribe(video_path, req)
+        raw_segments = SemanticVideoEngine.plan_cuts(
+            transcript,
+            duration,
+            remove_fillers=req.remove_fillers,
+            max_pause=req.max_pause,
+            pre_pad=req.pre_pad,
+            post_pad=req.post_pad,
+            loudness=loudness,
+        )
 
         if not raw_segments:
             raise HTTPException(
@@ -255,15 +289,8 @@ def analyze_video(req: AnalyzeRequest):
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Errore durante l'analisi: {exc}") from exc
     finally:
-        try:
-            if video is not None:
-                try:
-                    video.close()
-                except Exception:
-                    pass
-            gc.collect()
-        finally:
-            _end_job()
+        gc.collect()
+        _end_job()
 
 
 @app.get("/progress")
@@ -285,7 +312,53 @@ def _ffmpeg_filter_number(value: float) -> str:
     return f"{float(value):.6f}"
 
 
-def _run_ffmpeg_render(
+# Every decoded frame passes through each trim branch of a filter graph, so one
+# graph over the whole timeline slows down with the number of cuts: an hour
+# long source with 400 cuts rendered slower than real time. The timeline is
+# rendered in chunks that each seek to their part of the source instead, and
+# the chunks are joined without encoding the video again.
+_SEGMENTS_PER_CHUNK = 16
+
+
+def _run_ffmpeg(command: list[str], output_path: Path, duration: float, on_progress) -> None:
+    """Run FFmpeg, reporting progress as a fraction of ``duration`` seconds of output."""
+    command = [*command, "-stats_period", "0.5", "-progress", "pipe:1", "-nostats", str(output_path)]
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as error_log:
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=error_log,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+        try:
+            assert process.stdout is not None
+            for line in process.stdout:
+                if _cancel_requested.is_set():
+                    raise JobCancelled
+                key, separator, value = line.strip().partition("=")
+                if separator and key == "out_time_ms":
+                    try:
+                        on_progress(int(value) / (duration * 1_000_000))
+                    except (ValueError, ZeroDivisionError):
+                        pass
+                elif separator and key == "progress" and value == "end":
+                    on_progress(1.0)
+            return_code = process.wait()
+        except BaseException:
+            process.kill()
+            process.wait()
+            raise
+
+        if return_code:
+            error_log.seek(0)
+            error = error_log.read()[-4000:].strip()
+            raise RuntimeError(error or f"FFmpeg si è chiuso con codice {return_code}.")
+
+
+def _render_chunk(
     ffmpeg_exe: str,
     source_path: Path,
     output_path: Path,
@@ -294,16 +367,18 @@ def _run_ffmpeg_render(
     width: int,
     height: int,
     fps: float,
-    output_duration: float,
     encoder: dict,
     threads: int,
     on_progress,
 ) -> None:
+    """Render consecutive segments to a QuickTime file with uncompressed audio."""
+    window_start = segments[0]["master_start"]
+    window_end = segments[-1]["master_end"]
     filters = []
     concat_inputs = []
     for index, segment in enumerate(segments):
-        start = _ffmpeg_filter_number(segment["master_start"])
-        end = _ffmpeg_filter_number(segment["master_end"])
+        start = _ffmpeg_filter_number(segment["master_start"] - window_start)
+        end = _ffmpeg_filter_number(segment["master_end"] - window_start)
         duration = max(0.01, segment["master_end"] - segment["master_start"])
         video_filter = (
             f"[0:v:0]trim=start={start}:end={end},setpts=PTS-STARTPTS,"
@@ -344,6 +419,10 @@ def _run_ffmpeg_render(
             "-loglevel",
             "error",
             "-y",
+            "-ss",
+            _ffmpeg_filter_number(window_start),
+            "-t",
+            _ffmpeg_filter_number(window_end - window_start),
             "-i",
             str(source_path),
             "-filter_complex_threads",
@@ -362,64 +441,81 @@ def _run_ffmpeg_render(
         if encoder.get("bitrate"):
             command.extend(["-b:v", encoder["bitrate"]])
         command.extend(encoder.get("ffmpeg_params", []))
-        command.extend(
-            [
-                "-c:a",
-                "aac",
-                "-b:a",
-                "192k",
-                "-r",
-                str(fps),
-                "-fps_mode",
-                "cfr",
-                "-threads",
-                str(threads),
-                "-stats_period",
-                "0.5",
-                "-progress",
-                "pipe:1",
-                "-nostats",
-                str(output_path),
-            ]
-        )
-
-        with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as error_log:
-            process = subprocess.Popen(
-                command,
-                stdout=subprocess.PIPE,
-                stderr=error_log,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-            )
-            try:
-                assert process.stdout is not None
-                for line in process.stdout:
-                    if _cancel_requested.is_set():
-                        raise JobCancelled
-                    key, separator, value = line.strip().partition("=")
-                    if separator and key == "out_time_ms":
-                        try:
-                            fraction = int(value) / (output_duration * 1_000_000)
-                            on_progress(fraction)
-                        except (ValueError, ZeroDivisionError):
-                            pass
-                    elif separator and key == "progress" and value == "end":
-                        on_progress(1.0)
-                return_code = process.wait()
-            except BaseException:
-                process.kill()
-                process.wait()
-                raise
-
-            if return_code:
-                error_log.seek(0)
-                error = error_log.read()[-4000:].strip()
-                raise RuntimeError(error or f"FFmpeg si è chiuso con codice {return_code}.")
+        command.extend(["-c:a", "pcm_s16le", "-r", str(fps), "-fps_mode", "cfr", "-threads", str(threads)])
+        chunk_duration = sum(segment["master_end"] - segment["master_start"] for segment in segments)
+        _run_ffmpeg(command, output_path, chunk_duration, on_progress)
     finally:
         if filter_path is not None:
             filter_path.unlink(missing_ok=True)
+
+
+def _run_ffmpeg_render(
+    ffmpeg_exe: str,
+    source_path: Path,
+    output_path: Path,
+    segments: list[dict],
+    *,
+    width: int,
+    height: int,
+    fps: float,
+    output_duration: float,
+    encoder: dict,
+    threads: int,
+    on_progress,
+) -> None:
+    chunks = [segments[i : i + _SEGMENTS_PER_CHUNK] for i in range(0, len(segments), _SEGMENTS_PER_CHUNK)]
+    with tempfile.TemporaryDirectory(prefix=".klipp-render-", dir=output_path.parent) as temp_dir:
+        parts = []
+        rendered = 0.0
+        for index, chunk in enumerate(chunks):
+            part = Path(temp_dir) / f"part-{index:04d}.mov"
+            chunk_duration = sum(segment["master_end"] - segment["master_start"] for segment in chunk)
+            _render_chunk(
+                ffmpeg_exe,
+                source_path,
+                part,
+                chunk,
+                width=width,
+                height=height,
+                fps=fps,
+                encoder=encoder,
+                threads=threads,
+                on_progress=lambda fraction, done=rendered, length=chunk_duration: on_progress(
+                    0.97 * (done + fraction * length) / output_duration
+                ),
+            )
+            parts.append(part)
+            rendered += chunk_duration
+
+        playlist = Path(temp_dir) / "parts.txt"
+        playlist.write_text(
+            "".join("file '{}'\n".format(part.as_posix().replace("'", "'\\''")) for part in parts),
+            encoding="utf-8",
+        )
+        # The audio is encoded once over the joined timeline, so AAC priming
+        # samples never add gaps between chunks.
+        command = [
+            ffmpeg_exe,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(playlist),
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
+        ]
+        _run_ffmpeg(command, output_path, output_duration, lambda fraction: on_progress(0.97 + 0.03 * fraction))
 
 
 def _render_with_fallback(
@@ -474,7 +570,6 @@ def _render_with_fallback(
 @app.post("/export")
 def export_video(req: ExportRequest):
     _begin_job("Preparazione esportazione…")
-    video = None
     temp_paths: list[Path] = []
     try:
         source_path = _input_video(req.video_path)
@@ -483,21 +578,17 @@ def export_video(req: ExportRequest):
         if not selected:
             raise HTTPException(status_code=400, detail="Seleziona almeno un segmento da esportare.")
 
-        video = VideoFileClip(str(source_path))
-        if not video.fps or video.fps <= 0 or not video.duration or video.duration <= 0:
-            raise HTTPException(status_code=422, detail="Il video non ha durata o frame rate validi.")
-        if video.audio is None:
-            raise HTTPException(status_code=400, detail="Il video originale non contiene una traccia audio.")
+        video = _media_info(source_path)
 
         current_time = 0.0
         previous_source_end = 0.0
         montage_segments = []
-        target_width = max(2, int(video.w) - (int(video.w) % 2))
-        target_height = max(2, int(video.h) - (int(video.h) % 2))
+        target_width = max(2, video.width - video.width % 2)
+        target_height = max(2, video.height - video.height % 2)
 
         for segment in selected:
             start = max(0.0, float(segment.start))
-            end = min(float(video.duration), float(segment.end))
+            end = min(video.duration, float(segment.end))
             if start >= video.duration or start >= end:
                 continue
             if montage_segments and start < previous_source_end - 0.001:
@@ -600,12 +691,6 @@ def export_video(req: ExportRequest):
                     path.unlink(missing_ok=True)
                 except OSError:
                     pass
-            if video is not None:
-                try:
-                    video.close()
-                except Exception:
-                    pass
-            gc.collect()
         finally:
             _end_job()
 
@@ -619,8 +704,14 @@ def _exit_when_stdin_closes() -> None:
 
 
 if __name__ == "__main__":
+    import multiprocessing
+
     import uvicorn
 
+    # In the frozen sidecar, helper processes started by multiprocessing (such
+    # as its resource tracker) re-run this executable; without this call each
+    # one would start a second server.
+    multiprocessing.freeze_support()
     if os.environ.get("KLIPP_EXIT_ON_STDIN_EOF") == "1":
         threading.Thread(target=_exit_when_stdin_closes, daemon=True).start()
     port = int(os.environ.get("KLIPP_PORT", "8000"))

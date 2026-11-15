@@ -1,5 +1,7 @@
+import os
 import xml.etree.ElementTree as ET
 
+import av
 import imageio_ffmpeg
 import pytest
 from fastapi.testclient import TestClient
@@ -12,8 +14,10 @@ TOKEN = "test-token"
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.setattr(server, "API_TOKEN", TOKEN)
+    server._transcripts.clear()
     with TestClient(server.app, headers={"Authorization": f"Bearer {TOKEN}"}) as client:
         yield client
+    server._transcripts.clear()
 
 
 @pytest.fixture
@@ -93,6 +97,17 @@ def test_validates_analysis_input(client, tmp_path):
     assert_idle(client)
 
 
+def test_rejects_unreadable_or_silent_videos(client, tmp_path, video_factory):
+    broken = tmp_path / "broken.mp4"
+    broken.write_bytes(b"not a video")
+    silent = video_factory("silent.mp4", duration=1, audio=False)
+
+    assert client.post("/analyze", json=analyze_request(broken)).status_code == 422
+    assert client.post("/analyze", json=analyze_request(silent)).status_code == 400
+    assert client.post("/export", json=export_request(silent, tmp_path / "out.mp4", [(0.1, 0.5)])).status_code == 400
+    assert_idle(client)
+
+
 def test_analysis_returns_selectable_segments(client, transcript, sample_video):
     transcript([[("Ciao", 0.5, 0.9), ("a", 0.95, 1.0), ("tutti.", 1.05, 1.5)], [("Oggi", 3.0, 3.4)]])
 
@@ -105,6 +120,31 @@ def test_analysis_returns_selectable_segments(client, transcript, sample_video):
         (2, "Oggi", True),
     ]
     assert_idle(client)
+
+
+def test_reanalysing_with_other_settings_reuses_the_transcript(client, transcript, sample_video):
+    model = transcript([[("Uno", 0.5, 1.0)], [("due", 1.8, 2.2)]])
+
+    tight = client.post("/analyze", json=analyze_request(sample_video, max_pause=0.5)).json()["segments"]
+    loose = client.post("/analyze", json=analyze_request(sample_video, max_pause=2.0)).json()["segments"]
+
+    assert model.calls == 1
+    assert [s["text"] for s in tight] == ["Uno", "due"]
+    assert [s["text"] for s in loose] == ["Uno due"]
+
+
+def test_another_model_or_a_changed_file_is_transcribed_again(client, transcript, video_factory):
+    video = video_factory(duration=2)
+    model = transcript([[("Uno", 0.5, 1.0)]])
+
+    client.post("/analyze", json=analyze_request(video))
+    client.post("/analyze", json=analyze_request(video, model_size="small"))
+    assert model.calls == 2
+
+    stat = video.stat()
+    os.utime(video, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    client.post("/analyze", json=analyze_request(video))
+    assert model.calls == 3
 
 
 def test_analysis_reports_videos_without_speech(client, transcript, sample_video):
@@ -164,6 +204,35 @@ def test_exports_the_selected_segments_with_subtitles_and_xml(client, sample_vid
         "montaggio_premiere.xml",
     ]
     assert_idle(client)
+
+
+def test_long_timelines_are_rendered_in_chunks_and_joined_seamlessly(client, monkeypatch, sample_video, tmp_path):
+    monkeypatch.setattr(server, "_SEGMENTS_PER_CHUNK", 2)
+    output = tmp_path / "out.mp4"
+    cuts = [(0.2, 0.9), (1.1, 1.7), (2.0, 2.4), (2.9, 3.8), (4.4, 5.6)]
+
+    response = client.post("/export", json=export_request(sample_video, output, cuts))
+
+    assert response.status_code == 200, response.text
+    expected = sum(end - start for start, end in cuts)
+    with av.open(str(output)) as container:
+        video, audio = container.streams.video[0], container.streams.audio[0]
+        frames = sum(1 for _ in container.decode(video))
+        assert frames == pytest.approx(expected * 30, abs=1)
+        assert float(audio.duration * audio.time_base) == pytest.approx(expected, abs=0.05)
+    assert [path.name for path in tmp_path.iterdir()] == ["out.mp4"]
+
+
+def test_exports_rotated_phone_footage_upright(client, video_factory, tmp_path):
+    source = video_factory("portrait.mp4", duration=3, rotation=90)
+    output = tmp_path / "out.mp4"
+
+    response = client.post("/export", json=export_request(source, output, [(0.2, 1.0), (1.5, 2.5)], apply_zoom=True))
+
+    assert response.status_code == 200, response.text
+    with av.open(str(output)) as container:
+        stream = container.streams.video[0]
+        assert (stream.codec_context.width, stream.codec_context.height) == (240, 320)
 
 
 def test_export_rejects_invalid_timelines(client, sample_video, tmp_path):

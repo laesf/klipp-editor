@@ -1,22 +1,59 @@
 """Speech-aware segment detection for Klipp."""
 
 import gc
+import re
 from bisect import bisect_left
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
-import wave
 
 from faster_whisper import WhisperModel
+import numpy as np
+
+SAMPLE_RATE = 16000
+LOUDNESS_FRAME = 0.01
 
 
 class JobCancelled(Exception):
     """Raised when the user cancels a running analysis or export."""
 
 
+@dataclass(frozen=True)
+class Word:
+    text: str
+    start: float
+    end: float
+
+
+def loudness_envelope(audio: np.ndarray) -> np.ndarray:
+    """RMS level of each 10 ms frame of 16 kHz audio."""
+    frame = int(SAMPLE_RATE * LOUDNESS_FRAME)
+    usable = len(audio) // frame * frame
+    return np.sqrt(np.mean(np.square(audio[:usable].reshape(-1, frame)), axis=1))
+
+
+# Words grouped by the speech segments Whisper returned. The grouping matters:
+# soft fillers are only treated as fillers at the edge of a segment.
+Transcript = list[list[Word]]
+
+
 class SemanticVideoEngine:
     STRONG_PUNCTUATION = {".", "?", "!"}
-    HARD_FILLERS = {"ehm", "uhm", "mh", "mmm", "uh"}
+    # Whisper spells hesitations inconsistently ("M", "mm", "em", "ehmm"), so
+    # fillers are compared after collapsing repeated letters.
+    HARD_FILLERS = {"ehm", "em", "uhm", "um", "uh", "mh", "m", "hm"}
     SOFT_FILLERS = {"eh", "ah", "beh"}
+    # Word timestamps are often 50-100 ms off, which matters most for cuts
+    # around fillers inside a sentence. Boundaries move to the quietest point
+    # this close to where the timestamps put them.
+    SNAP_WINDOW = 0.08
+    # Whisper often starts the first word after a pause too early, sometimes
+    # by more than half a second, so padding is measured from the audio: a
+    # frame is speech when it is 12 dB above the noise floor, or within 20 dB
+    # of the loudest frame for quiet speakers.
+    SPEECH_ABOVE_FLOOR = 10 ** (12 / 20)
+    SPEECH_BELOW_PEAK = 10 ** (-20 / 20)
+    MIN_SPEECH_LEVEL = 10 ** (-60 / 20)
 
     _loaded_model = None
     _loaded_model_size: str | None = None
@@ -38,66 +75,74 @@ class SemanticVideoEngine:
 
     @staticmethod
     def _clean_filler(word_str: str) -> str:
-        return "".join(char for char in word_str.lower() if char.isalpha())
+        letters = "".join(char for char in word_str.lower() if char.isalpha())
+        return re.sub(r"(.)\1+", r"\1", letters)
 
     @classmethod
-    def _filter_segment_words(cls, words: list, remove_fillers: bool) -> list:
-        """Retained for callers that only need the transcript-level filtering."""
-        if not remove_fillers:
-            return words
-        words = [word for word in words if cls._clean_filler(word.word) not in cls.HARD_FILLERS]
-        while words and cls._clean_filler(words[0].word) in cls.SOFT_FILLERS:
-            words = words[1:]
-        while words and cls._clean_filler(words[-1].word) in cls.SOFT_FILLERS:
-            words = words[:-1]
-        return words
-
-    @classmethod
-    def calculate_smart_cuts(
+    def transcribe(
         cls,
-        audio_path: str,
+        audio: np.ndarray,
         model_size: str = "base",
         language: str = "it",
-        remove_fillers: bool = True,
-        max_pause: float = 0.45,
-        pre_pad: float = 0.10,
-        post_pad: float = 0.20,
-        min_clip_duration: float = 0.05,
         should_cancel: Callable[[], bool] | None = None,
-    ) -> list[dict[str, Any]]:
+        on_progress: Callable[[float], None] | None = None,
+    ) -> Transcript:
+        """Transcribe 16 kHz mono audio, reporting the fraction of it processed."""
         model = cls._get_or_load_model(model_size)
         raw_segments, _ = model.transcribe(
-            audio_path,
+            audio,
             beam_size=5,
             word_timestamps=True,
             vad_filter=True,
             condition_on_previous_text=False,
             language=language if language != "auto" else None,
         )
-        # Transcription runs lazily while the generator is consumed, which makes
-        # each segment a natural cancellation point.
-        transcribed = []
+        # Transcription runs lazily while the generator is consumed, so each
+        # segment is a natural point to report progress and to cancel.
+        duration = len(audio) / SAMPLE_RATE
+        transcript = []
         for raw_segment in raw_segments:
             if should_cancel is not None and should_cancel():
                 raise JobCancelled
-            transcribed.append(raw_segment)
-        raw_segments = transcribed
+            if on_progress is not None and duration > 0:
+                on_progress(min(1.0, raw_segment.end / duration))
+            transcript.append(
+                [
+                    Word(word.word, max(0.0, float(word.start)), max(0.0, float(word.end)))
+                    for word in raw_segment.words or []
+                ]
+            )
         gc.collect()
-        if not raw_segments:
-            return []
-        with wave.open(audio_path, "rb") as audio_file:
-            audio_duration = audio_file.getnframes() / audio_file.getframerate()
+        return transcript
 
+    @classmethod
+    def plan_cuts(
+        cls,
+        transcript: Transcript,
+        duration: float,
+        remove_fillers: bool = True,
+        max_pause: float = 0.45,
+        pre_pad: float = 0.10,
+        post_pad: float = 0.20,
+        min_clip_duration: float = 0.05,
+        loudness: np.ndarray | None = None,
+    ) -> list[dict[str, Any]]:
+        """Choose the parts of the source to keep.
+
+        Pure and fast, so the same transcript can be re-edited with different
+        settings without running the model again. With the ``loudness_envelope``
+        of the audio, padding is measured from the speech actually heard and
+        cut points are moved off speech onto nearby silence.
+        """
         retained_words = []
         removed_fillers = []
-        for raw_segment in raw_segments:
-            words = list(raw_segment.words or [])
+        for words in transcript:
             for index, word in enumerate(words):
-                cleaned = cls._clean_filler(word.word)
+                cleaned = cls._clean_filler(word.text)
                 soft_edge_filler = cleaned in cls.SOFT_FILLERS and (index == 0 or index == len(words) - 1)
                 is_filler = cleaned in cls.HARD_FILLERS or soft_edge_filler
                 if remove_fillers and is_filler:
-                    removed_fillers.append((max(0.0, float(word.start)), max(0.0, float(word.end))))
+                    removed_fillers.append((word.start, word.end))
                 else:
                     retained_words.append(word)
 
@@ -112,8 +157,8 @@ class SemanticVideoEngine:
         blocks = [[retained_words[0]]]
         for word in retained_words[1:]:
             previous = blocks[-1][-1]
-            silence_gap = float(word.start) - float(previous.end)
-            punctuation_break = any(previous.word.strip().endswith(mark) for mark in cls.STRONG_PUNCTUATION)
+            silence_gap = word.start - previous.end
+            punctuation_break = any(previous.text.strip().endswith(mark) for mark in cls.STRONG_PUNCTUATION)
             if silence_gap > max_pause or punctuation_break:
                 blocks.append([word])
             else:
@@ -121,8 +166,8 @@ class SemanticVideoEngine:
 
         raw_blocks = [
             {
-                "start": float(block[0].start),
-                "end": float(block[-1].end),
+                "start": block[0].start,
+                "end": block[-1].end,
                 "words": block,
             }
             for block in blocks
@@ -131,7 +176,7 @@ class SemanticVideoEngine:
         candidates = []
         for index, block in enumerate(raw_blocks):
             start = max(0.0, block["start"] - pre_pad)
-            end = min(audio_duration, block["end"] + post_pad)
+            end = min(duration, block["end"] + post_pad)
 
             if index > 0:
                 previous = raw_blocks[index - 1]
@@ -174,14 +219,14 @@ class SemanticVideoEngine:
                 interval_words = [
                     word
                     for word in words
-                    if interval_start - 0.005 <= (float(word.start) + float(word.end)) / 2 <= interval_end + 0.005
+                    if interval_start - 0.005 <= (word.start + word.end) / 2 <= interval_end + 0.005
                 ]
                 if interval_words and interval_end - interval_start >= min_clip_duration:
                     result.append(
                         {
                             "start": interval_start,
                             "end": interval_end,
-                            "text": " ".join(word.word.strip() for word in interval_words),
+                            "text": " ".join(word.text.strip() for word in interval_words),
                         }
                     )
 
@@ -195,4 +240,48 @@ class SemanticVideoEngine:
                 boundary = (current["start"] + previous["end"]) / 2
                 previous["end"] = boundary
                 current["start"] = boundary
-        return [segment for segment in result if segment["end"] > segment["start"]]
+        result = [segment for segment in result if segment["end"] > segment["start"]]
+        if loudness is not None and len(loudness):
+            cls._fit_to_speech(result, loudness, pre_pad, post_pad, min_clip_duration)
+            cls._snap_to_silence(result, loudness, duration, min_clip_duration)
+        return result
+
+    @classmethod
+    def _fit_to_speech(
+        cls, segments: list[dict[str, Any]], loudness: np.ndarray, pre_pad: float, post_pad: float, min_clip_duration: float
+    ) -> None:
+        threshold = max(float(np.percentile(loudness, 10)) * cls.SPEECH_ABOVE_FLOOR, cls.MIN_SPEECH_LEVEL)
+        for segment in segments:
+            first = int(segment["start"] / LOUDNESS_FRAME)
+            frames = loudness[first : int(segment["end"] / LOUDNESS_FRAME)]
+            if not len(frames):
+                continue
+            speech = np.flatnonzero(frames >= min(threshold, frames.max() * cls.SPEECH_BELOW_PEAK))
+            onset = (first + speech[0]) * LOUDNESS_FRAME
+            offset = (first + speech[-1] + 1) * LOUDNESS_FRAME
+            start = max(segment["start"], onset - pre_pad)
+            end = min(segment["end"], offset + post_pad)
+            if end - start >= min_clip_duration:
+                segment["start"], segment["end"] = start, end
+
+    @classmethod
+    def _snap_to_silence(
+        cls, segments: list[dict[str, Any]], loudness: np.ndarray, duration: float, min_clip_duration: float
+    ) -> None:
+        def quietest(time: float, lower: float, upper: float) -> float:
+            current = int(time / LOUDNESS_FRAME)
+            first = max(0, int(max(lower, time - cls.SNAP_WINDOW) / LOUDNESS_FRAME))
+            last = min(len(loudness) - 1, int(min(upper, time + cls.SNAP_WINDOW) / LOUDNESS_FRAME))
+            if last <= first or not 0 <= current < len(loudness):
+                return time
+            best = first + int(np.argmin(loudness[first : last + 1]))
+            # Leave boundaries that already sit in silence where the padding put them.
+            if loudness[best] >= 0.5 * loudness[current]:
+                return time
+            return min(upper, max(lower, (best + 0.5) * LOUDNESS_FRAME))
+
+        for index, segment in enumerate(segments):
+            lower = segments[index - 1]["end"] if index else 0.0
+            segment["start"] = quietest(segment["start"], lower, segment["end"] - min_clip_duration)
+            upper = segments[index + 1]["start"] if index + 1 < len(segments) else duration
+            segment["end"] = quietest(segment["end"], segment["start"] + min_clip_duration, upper)

@@ -48,13 +48,9 @@ def main() -> int:
         "--collect-all",
         "ctranslate2",
         "--collect-all",
-        "moviepy",
-        "--collect-all",
         "imageio_ffmpeg",
         "--collect-all",
         "uvicorn",
-        "--copy-metadata",
-        "imageio",
     ]
     if sys.platform == "darwin" and args.codesign_identity:
         command += ["--codesign-identity", args.codesign_identity, "--osx-entitlements-file", str(ENTITLEMENTS)]
