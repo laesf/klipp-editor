@@ -54,13 +54,13 @@ _current_status = "Inizializzazione"
 # the same video does not run the model again. Only touched while a job holds
 # _job_lock.
 _TRANSCRIPT_CACHE_SIZE = 8
-
-# Measured on ten minutes of read Italian on an M1 Pro: decoding four speech
-# chunks at a time roughly halves transcription time with the same accuracy
-# and cuts for these models. Medium only gained 30 % and shortened fewer real
-# pauses (34 of 48 against 42), so it keeps decoding sequentially.
-_BATCH_SIZES = {"tiny": 4, "base": 4, "small": 4}
 _transcripts: OrderedDict[tuple, tuple[Transcript, float, np.ndarray]] = OrderedDict()
+
+# Decoding four speech chunks at a time makes these models 1.5-2x faster with
+# the same accuracy and cuts. Medium was only 1.4x faster and shortened fewer
+# real pauses (34 of 48 against 42), so it decodes sequentially.
+# Measurements and how to reproduce them: benchmarks/asr/README.md.
+_BATCH_SIZES = {"tiny": 4, "base": 4, "small": 4}
 
 
 def _set_job_state(status: str, progress: float | None = None) -> None:
