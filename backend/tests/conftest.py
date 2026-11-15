@@ -41,7 +41,7 @@ def transcript(monkeypatch):
 
     def install(segments, on_segment=None):
         model = FakeWhisperModel(segments, on_segment)
-        monkeypatch.setattr(SemanticVideoEngine, "_get_or_load_model", classmethod(lambda cls, model_dir: model))
+        monkeypatch.setattr(SemanticVideoEngine, "_get_or_load_model", classmethod(lambda cls, model_dir, batched: model))
         monkeypatch.setattr(models, "ensure_model", lambda name, **options: Path(name))
         return model
 

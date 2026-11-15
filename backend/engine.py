@@ -55,18 +55,17 @@ class SemanticVideoEngine:
     SPEECH_BELOW_PEAK = 10 ** (-20 / 20)
     MIN_SPEECH_LEVEL = 10 ** (-60 / 20)
 
-    # Decoding a few speech chunks at a time roughly halves transcription time
-    # on CPU with the same accuracy; larger batches barely add speed but need
-    # much more memory (+1.7 GB for medium at 4, +3 GB at 8).
-    BATCH_SIZE = 4
-
     _loaded_model = None
     _loaded_model_dir: str | None = None
 
     @classmethod
-    def _get_or_load_model(cls, model_dir: str):
-        if cls._loaded_model is not None and cls._loaded_model_dir == model_dir:
-            return cls._loaded_model
+    def _get_or_load_model(cls, model_dir: str, batched: bool):
+        if cls._loaded_model is None or cls._loaded_model_dir != model_dir:
+            cls._load_model(model_dir)
+        return BatchedInferencePipeline(cls._loaded_model) if batched else cls._loaded_model
+
+    @classmethod
+    def _load_model(cls, model_dir: str) -> None:
         if cls._loaded_model is not None:
             del cls._loaded_model
             cls._loaded_model = None
@@ -74,9 +73,8 @@ class SemanticVideoEngine:
             gc.collect()
         # CUDA libraries are not bundled with the app, so "auto" would pick a
         # GPU on NVIDIA machines and then fail to load cuBLAS/cuDNN.
-        cls._loaded_model = BatchedInferencePipeline(WhisperModel(model_dir, device="cpu", compute_type="auto"))
+        cls._loaded_model = WhisperModel(model_dir, device="cpu", compute_type="auto")
         cls._loaded_model_dir = model_dir
-        return cls._loaded_model
 
     @staticmethod
     def _clean_filler(word_str: str) -> str:
@@ -91,17 +89,23 @@ class SemanticVideoEngine:
         language: str = "it",
         should_cancel: Callable[[], bool] | None = None,
         on_progress: Callable[[float], None] | None = None,
+        batch_size: int | None = None,
     ) -> Transcript:
-        """Transcribe 16 kHz mono audio, reporting the fraction of it processed."""
-        model = cls._get_or_load_model(model_dir)
+        """Transcribe 16 kHz mono audio, reporting the fraction of it processed.
+
+        With ``batch_size``, speech chunks found by the VAD are decoded that
+        many at a time instead of one after the other.
+        """
+        model = cls._get_or_load_model(model_dir, batched=batch_size is not None)
+        options = {"batch_size": batch_size} if batch_size is not None else {}
         raw_segments, _ = model.transcribe(
             audio,
-            batch_size=cls.BATCH_SIZE,
             beam_size=5,
             word_timestamps=True,
             vad_filter=True,
             condition_on_previous_text=False,
             language=language if language != "auto" else None,
+            **options,
         )
         # Transcription runs lazily while the generator is consumed, so each
         # segment is a natural point to report progress and to cancel.

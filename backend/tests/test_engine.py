@@ -202,7 +202,10 @@ def test_transcribe_passes_language_and_batch_size_to_whisper(transcript, silenc
 
     SemanticVideoEngine.transcribe(silence, "model", language="en")
     assert model.options["language"] == "en"
-    assert model.options["batch_size"] == SemanticVideoEngine.BATCH_SIZE
+    assert "batch_size" not in model.options
+
+    SemanticVideoEngine.transcribe(silence, "model", batch_size=4)
+    assert model.options["batch_size"] == 4
 
     SemanticVideoEngine.transcribe(silence, "model", language="auto")
     assert model.options["language"] is None
