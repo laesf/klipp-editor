@@ -1,0 +1,197 @@
+import xml.etree.ElementTree as ET
+
+import imageio_ffmpeg
+import pytest
+from fastapi.testclient import TestClient
+
+import server
+
+TOKEN = "test-token"
+
+
+@pytest.fixture
+def client(monkeypatch):
+    monkeypatch.setattr(server, "API_TOKEN", TOKEN)
+    with TestClient(server.app, headers={"Authorization": f"Bearer {TOKEN}"}) as client:
+        yield client
+
+
+@pytest.fixture
+def cancel_when(monkeypatch):
+    """Request cancellation as soon as the job reports the given status."""
+
+    def install(status):
+        set_job_state = server._set_job_state
+
+        def set_state_and_cancel(current, progress=None):
+            set_job_state(current, progress)
+            if current == status:
+                server._cancel_requested.set()
+
+        monkeypatch.setattr(server, "_set_job_state", set_state_and_cancel)
+
+    return install
+
+
+def analyze_request(video_path, **overrides):
+    return {
+        "video_path": str(video_path),
+        "language": "Italiano",
+        "model_size": "base",
+        "remove_fillers": True,
+        "max_pause": 0.45,
+        "pre_pad": 0.1,
+        "post_pad": 0.2,
+        **overrides,
+    }
+
+
+def export_request(video_path, export_path, segments, **overrides):
+    return {
+        "video_path": str(video_path),
+        "export_path": str(export_path),
+        "segments": [
+            {"id": index, "start": start, "end": end, "text": f"Frase {index}", "selected": True}
+            for index, (start, end) in enumerate(segments, start=1)
+        ],
+        "generate_srt": False,
+        "generate_xml": False,
+        "apply_zoom": False,
+        **overrides,
+    }
+
+
+def duration_of(path):
+    _, seconds = imageio_ffmpeg.count_frames_and_secs(str(path))
+    return seconds
+
+
+def assert_idle(client):
+    assert client.get("/progress").json()["status"] == "Inattivo"
+
+
+def test_rejects_requests_without_the_session_token(client):
+    assert client.get("/health", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.get("/health", headers={"Authorization": ""}).status_code == 401
+    assert client.get("/health").json() == {"status": "ok"}
+
+
+def test_rejects_every_request_when_no_token_is_configured(client, monkeypatch):
+    monkeypatch.setattr(server, "API_TOKEN", "")
+
+    assert client.get("/health", headers={"Authorization": "Bearer "}).status_code == 401
+
+
+def test_validates_analysis_input(client, tmp_path):
+    unsupported = tmp_path / "clip.avi"
+    unsupported.touch()
+
+    assert client.post("/analyze", json=analyze_request(unsupported)).status_code == 400
+    assert client.post("/analyze", json=analyze_request(tmp_path / "missing.mp4")).status_code == 400
+    assert client.post("/analyze", json=analyze_request(unsupported, model_size="large")).status_code == 422
+    assert client.post("/analyze", json=analyze_request(unsupported, max_pause=5)).status_code == 422
+    assert_idle(client)
+
+
+def test_analysis_returns_selectable_segments(client, transcript, sample_video):
+    transcript([[("Ciao", 0.5, 0.9), ("a", 0.95, 1.0), ("tutti.", 1.05, 1.5)], [("Oggi", 3.0, 3.4)]])
+
+    response = client.post("/analyze", json=analyze_request(sample_video))
+
+    assert response.status_code == 200
+    segments = response.json()["segments"]
+    assert [(s["id"], s["text"], s["selected"]) for s in segments] == [
+        (1, "Ciao a tutti.", True),
+        (2, "Oggi", True),
+    ]
+    assert_idle(client)
+
+
+def test_analysis_reports_videos_without_speech(client, transcript, sample_video):
+    transcript([])
+
+    response = client.post("/analyze", json=analyze_request(sample_video))
+
+    assert response.status_code == 422
+
+
+def test_cancel_is_a_no_op_when_idle(client):
+    assert client.post("/cancel").json() == {"cancelled": False}
+
+
+def test_analysis_can_be_cancelled(client, transcript, sample_video):
+    transcript(
+        [[("Uno", 0.5, 1.0)], [("Due", 2.0, 2.5)]],
+        on_segment=server._cancel_requested.set,
+    )
+
+    response = client.post("/analyze", json=analyze_request(sample_video))
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Elaborazione annullata."
+    assert_idle(client)
+
+    transcript([[("Uno", 0.5, 1.0)]])
+    assert client.post("/analyze", json=analyze_request(sample_video)).status_code == 200
+
+
+def test_exports_the_selected_segments_with_subtitles_and_xml(client, sample_video, tmp_path):
+    output = tmp_path / "montaggio.mp4"
+    request = export_request(
+        sample_video,
+        output,
+        [(0.5, 1.5), (3.0, 4.0)],
+        generate_srt=True,
+        generate_xml=True,
+        apply_zoom=True,
+    )
+    request["segments"].append({"id": 3, "start": 4.5, "end": 5.5, "text": "Scartata", "selected": False})
+
+    response = client.post("/export", json=request)
+
+    assert response.status_code == 200, response.text
+    files = response.json()["files"]
+    assert files["video"] == str(output)
+    assert duration_of(output) == pytest.approx(2.0, abs=0.1)
+    srt = (tmp_path / "montaggio.srt").read_text(encoding="utf-8")
+    assert "00:00:01,000 --> 00:00:02,000\nFrase 2" in srt
+    assert "Scartata" not in srt
+    xml = ET.parse(tmp_path / "montaggio_premiere.xml").getroot()
+    assert len(xml.findall("sequence/media/video/track/clipitem")) == 2
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "montaggio.mp4",
+        "montaggio.srt",
+        "montaggio_premiere.xml",
+    ]
+    assert_idle(client)
+
+
+def test_export_rejects_invalid_timelines(client, sample_video, tmp_path):
+    output = tmp_path / "out.mp4"
+
+    overlapping = client.post("/export", json=export_request(sample_video, output, [(0.5, 2.0), (1.5, 3.0)]))
+    assert overlapping.status_code == 422
+
+    overwrite = client.post("/export", json=export_request(sample_video, sample_video, [(0.5, 2.0)]))
+    assert overwrite.status_code == 400
+
+    wrong_format = client.post("/export", json=export_request(sample_video, tmp_path / "out.mov", [(0.5, 2.0)]))
+    assert wrong_format.status_code == 400
+
+    nothing_selected = export_request(sample_video, output, [(0.5, 2.0)])
+    nothing_selected["segments"][0]["selected"] = False
+    assert client.post("/export", json=nothing_selected).status_code == 400
+
+    assert not output.exists()
+    assert_idle(client)
+
+
+def test_export_can_be_cancelled_without_leaving_files(client, cancel_when, sample_video, tmp_path):
+    cancel_when("Rendering video…")
+    output = tmp_path / "out.mp4"
+
+    response = client.post("/export", json=export_request(sample_video, output, [(0.5, 2.0), (3.0, 5.0)]))
+
+    assert response.status_code == 409
+    assert list(tmp_path.iterdir()) == []
+    assert_idle(client)

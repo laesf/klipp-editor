@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from moviepy import VideoFileClip
 from pydantic import BaseModel, Field
 
-from engine import SemanticVideoEngine
+from engine import JobCancelled, SemanticVideoEngine
 from nle_export import export_premiere_xml
 from subtitles import generate_srt
 
@@ -40,6 +40,7 @@ app.add_middleware(
 
 _job_lock = threading.Lock()
 _state_lock = threading.Lock()
+_cancel_requested = threading.Event()
 _current_progress: float | None = 0.0
 _current_status = "Inizializzazione"
 
@@ -62,12 +63,22 @@ def _set_indeterminate_state(status: str) -> None:
 def _begin_job(status: str) -> None:
     if not _job_lock.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="Un'altra elaborazione è già in corso.")
+    _cancel_requested.clear()
     _set_job_state(status, 0.0)
 
 
 def _end_job() -> None:
     _set_job_state("Inattivo", 0.0)
     _job_lock.release()
+
+
+def _raise_if_cancelled() -> None:
+    if _cancel_requested.is_set():
+        raise JobCancelled
+
+
+def _cancelled_response() -> HTTPException:
+    return HTTPException(status_code=409, detail="Elaborazione annullata.")
 
 
 @app.middleware("http")
@@ -211,6 +222,7 @@ def analyze_video(req: AnalyzeRequest):
                 ffmpeg_params=["-ac", "1"],
                 logger=None,
             )
+            _raise_if_cancelled()
             _set_indeterminate_state("Caricamento modello e trascrizione…")
             raw_segments = SemanticVideoEngine.calculate_smart_cuts(
                 audio_path=str(temp_audio),
@@ -220,6 +232,7 @@ def analyze_video(req: AnalyzeRequest):
                 max_pause=req.max_pause,
                 pre_pad=req.pre_pad,
                 post_pad=req.post_pad,
+                should_cancel=_cancel_requested.is_set,
             )
 
         if not raw_segments:
@@ -236,6 +249,8 @@ def analyze_video(req: AnalyzeRequest):
         }
     except HTTPException:
         raise
+    except JobCancelled:
+        raise _cancelled_response() from None
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Errore durante l'analisi: {exc}") from exc
     finally:
@@ -254,6 +269,15 @@ def analyze_video(req: AnalyzeRequest):
 def get_progress():
     with _state_lock:
         return {"progress": _current_progress, "status": _current_status}
+
+
+@app.post("/cancel")
+def cancel_job():
+    if not _job_lock.locked():
+        return {"cancelled": False}
+    _cancel_requested.set()
+    _set_job_state("Annullamento…")
+    return {"cancelled": True}
 
 
 def _ffmpeg_filter_number(value: float) -> str:
@@ -371,6 +395,8 @@ def _run_ffmpeg_render(
             try:
                 assert process.stdout is not None
                 for line in process.stdout:
+                    if _cancel_requested.is_set():
+                        raise JobCancelled
                     key, separator, value = line.strip().partition("=")
                     if separator and key == "out_time_ms":
                         try:
@@ -423,6 +449,8 @@ def _render_with_fallback(
             threads=threads,
             on_progress=on_progress,
         )
+    except JobCancelled:
+        raise
     except Exception:
         if encoder["codec"] == "libx264":
             raise
@@ -526,6 +554,7 @@ def export_video(req: ExportRequest):
             threads=render_threads,
             on_progress=render_callback,
         )
+        _raise_if_cancelled()
 
         srt_temp = None
         xml_temp = None
@@ -559,6 +588,8 @@ def export_video(req: ExportRequest):
         }
     except HTTPException:
         raise
+    except JobCancelled:
+        raise _cancelled_response() from None
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Errore durante l'esportazione: {exc}") from exc
     finally:
