@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 interface BackendConnection {
   port: number;
@@ -16,6 +17,10 @@ interface Segment {
 }
 
 type EditingStyle = "natural" | "dynamic" | "custom";
+
+// A cold start can take a while on Windows while antivirus software scans
+// the bundled Python runtime.
+const BACKEND_START_TIMEOUT_MS = 60_000;
 
 const EDITING_STYLES: Record<Exclude<EditingStyle, "custom">, {
   label: string;
@@ -76,6 +81,8 @@ export default function App() {
   const [backendConnection, setBackendConnection] = useState<BackendConnection | null>(null);
   const [backendError, setBackendError] = useState<string | null>(null);
   const [isTranscriptVisible, setIsTranscriptVisible] = useState(true);
+  const [isCancelling, setIsCancelling] = useState(false);
+  const cancelRequested = useRef(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
 
@@ -99,13 +106,20 @@ export default function App() {
   // The Rust host starts the local API with the app and exposes an ephemeral
   // port and a token that is valid for this session only.
   useEffect(() => {
-    let cancelled = false;
+    let stopped = false;
+    const unlisten = listen<string>("backend-terminated", (event) => {
+      stopped = true;
+      setBackendConnection(null);
+      setBackendError(event.payload);
+    });
     const connect = async () => {
       try {
+        await unlisten;
         const connection = await invoke<BackendConnection>("backend_connection");
         const base = `http://127.0.0.1:${connection.port}`;
+        const deadline = Date.now() + BACKEND_START_TIMEOUT_MS;
         let lastError: unknown;
-        for (let attempt = 0; attempt < 40 && !cancelled; attempt += 1) {
+        while (!stopped && Date.now() < deadline) {
           try {
             const response = await fetch(`${base}/health`, {
               headers: { Authorization: `Bearer ${connection.token}` },
@@ -122,17 +136,20 @@ export default function App() {
           }
           await new Promise((resolve) => setTimeout(resolve, 250));
         }
-        if (!cancelled) {
+        if (!stopped) {
           setBackendError(`Il motore video non è riuscito ad avviarsi. ${String(lastError ?? "")}`);
         }
       } catch (error) {
-        if (!cancelled) {
-          setBackendError(`Impossibile inizializzare il motore video: ${String(error)}`);
+        if (!stopped) {
+          setBackendError(String(error));
         }
       }
     };
     void connect();
-    return () => { cancelled = true; };
+    return () => {
+      stopped = true;
+      void unlisten.then((stop) => stop());
+    };
   }, []);
 
   useEffect(() => {
@@ -179,6 +196,26 @@ export default function App() {
     }
   };
 
+  const startJob = () => {
+    cancelRequested.current = false;
+    setIsCancelling(false);
+    setAppStep("processing");
+  };
+
+  const cancelJob = async () => {
+    if (!backendConnection) return;
+    cancelRequested.current = true;
+    setIsCancelling(true);
+    try {
+      await fetch(`http://127.0.0.1:${backendConnection.port}/cancel`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${backendConnection.token}` },
+      });
+    } catch {
+      // The running request fails on its own if the engine is unreachable.
+    }
+  };
+
   const handleStartIA = async () => {
     if (!selectedFile || !backendConnection) return;
     let analyzedSegments: Segment[] | null = null;
@@ -203,7 +240,7 @@ export default function App() {
         return;
       }
     }
-    setAppStep("processing");
+    startJob();
     setErrorMsg(null);
     setRenderStatus("Preparazione analisi…");
 
@@ -239,6 +276,7 @@ export default function App() {
       }
 
       if (!exportPath) throw new Error("Percorso di esportazione mancante.");
+      if (cancelRequested.current) throw new Error("Elaborazione annullata.");
       setRenderStatus("Creazione del montaggio…");
       const exportResponse = await fetch(`http://127.0.0.1:${backendConnection.port}/export`, {
         method: "POST",
@@ -267,7 +305,7 @@ export default function App() {
       setVideoDuration(0);
       setCurrentTime(0);
     } catch (err) {
-      setErrorMsg((err as Error).message);
+      if (!cancelRequested.current) setErrorMsg((err as Error).message);
       setAppStep(analyzedSegments ? "editor" : "upload");
     }
   };
@@ -283,7 +321,7 @@ export default function App() {
 
       if (!exportPath) return;
 
-      setAppStep("processing");
+      startJob();
       setRenderStatus("Preparazione esportazione…");
 
       const response = await fetch(`http://127.0.0.1:${backendConnection.port}/export`, {
@@ -315,7 +353,7 @@ export default function App() {
       setVideoDuration(0);
       setCurrentTime(0);
     } catch (err) {
-      alert((err as Error).message);
+      if (!cancelRequested.current) alert((err as Error).message);
       setAppStep("editor");
     }
   };
@@ -683,6 +721,14 @@ export default function App() {
                   </div>
                 </div>
               )}
+              <button
+                type="button"
+                onClick={cancelJob}
+                disabled={isCancelling}
+                className={`mt-10 px-5 py-2.5 rounded-xl border border-border-glass text-sm font-bold transition-colors ${isCancelling ? "text-text-tertiary cursor-not-allowed" : "text-text-secondary hover:text-text-primary hover:bg-bg-glass cursor-pointer"}`}
+              >
+                {isCancelling ? "Annullamento…" : "Annulla"}
+              </button>
             </div>
           )}
 
