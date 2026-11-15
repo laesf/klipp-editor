@@ -1,33 +1,47 @@
-"""Whisper"""
+"""Speech-aware segment detection for Klipp."""
 
-import os
 import gc
+from bisect import bisect_left
+from typing import Any
+import wave
+
 from faster_whisper import WhisperModel
 
+
 class SemanticVideoEngine:
+    STRONG_PUNCTUATION = {".", "?", "!"}
     HARD_FILLERS = {"ehm", "uhm", "mh", "mmm", "uh"}
     SOFT_FILLERS = {"eh", "ah", "beh"}
 
-    _WHISPER_CACHE = os.path.expanduser(
-        "~/.cache/huggingface/hub/models--Systran--faster-whisper-{size}"
-    )
-
-    @staticmethod
-    def _clean_word(word_str: str) -> str:
-        return "".join(c for c in word_str.lower() if c.isalpha())
+    _loaded_model = None
+    _loaded_model_size: str | None = None
 
     @classmethod
-    def is_model_cached(cls, model_size: str) -> bool:
-        return os.path.isdir(cls._WHISPER_CACHE.format(size=model_size))
+    def _get_or_load_model(cls, model_size: str):
+        if cls._loaded_model is not None and cls._loaded_model_size == model_size:
+            return cls._loaded_model
+        if cls._loaded_model is not None:
+            del cls._loaded_model
+            cls._loaded_model = None
+            cls._loaded_model_size = None
+            gc.collect()
+        cls._loaded_model = WhisperModel(model_size, device="auto", compute_type="auto")
+        cls._loaded_model_size = model_size
+        return cls._loaded_model
+
+    @staticmethod
+    def _clean_filler(word_str: str) -> str:
+        return "".join(char for char in word_str.lower() if char.isalpha())
 
     @classmethod
     def _filter_segment_words(cls, words: list, remove_fillers: bool) -> list:
+        """Retained for callers that only need the transcript-level filtering."""
         if not remove_fillers:
             return words
-        words = [w for w in words if cls._clean_word(w.word) not in cls.HARD_FILLERS]
-        while words and cls._clean_word(words[0].word) in cls.SOFT_FILLERS:
+        words = [word for word in words if cls._clean_filler(word.word) not in cls.HARD_FILLERS]
+        while words and cls._clean_filler(words[0].word) in cls.SOFT_FILLERS:
             words = words[1:]
-        while words and cls._clean_word(words[-1].word) in cls.SOFT_FILLERS:
+        while words and cls._clean_filler(words[-1].word) in cls.SOFT_FILLERS:
             words = words[:-1]
         return words
 
@@ -38,16 +52,12 @@ class SemanticVideoEngine:
         model_size: str = "base",
         language: str = "it",
         remove_fillers: bool = True,
-        max_pause: float = 0.6,
-        pre_pad: float = 0.15,
-        post_pad: float = 0.35,
-        min_clip_duration: float = 0.4,
-    ) -> list:
-        """
-        Restituisce una lista di dizionari:
-        [{"start": float, "end": float, "text": str}, ...]
-        """
-        model = WhisperModel(model_size, device="auto", compute_type="auto")
+        max_pause: float = 0.45,
+        pre_pad: float = 0.10,
+        post_pad: float = 0.20,
+        min_clip_duration: float = 0.05,
+    ) -> list[dict[str, Any]]:
+        model = cls._get_or_load_model(model_size)
         raw_segments, _ = model.transcribe(
             audio_path,
             beam_size=5,
@@ -57,48 +67,117 @@ class SemanticVideoEngine:
             language=language if language != "auto" else None,
         )
         raw_segments = list(raw_segments)
-        del model
         gc.collect()
         if not raw_segments:
             return []
+        with wave.open(audio_path, "rb") as audio_file:
+            audio_duration = audio_file.getnframes() / audio_file.getframerate()
 
-        clean_segments = []
-        for seg in raw_segments:
-            if not seg.words:
-                continue
-            filtered = cls._filter_segment_words(list(seg.words), remove_fillers)
-            if filtered:
-                clean_segments.append(filtered)
+        retained_words = []
+        removed_fillers = []
+        for raw_segment in raw_segments:
+            words = list(raw_segment.words or [])
+            for index, word in enumerate(words):
+                cleaned = cls._clean_filler(word.word)
+                soft_edge_filler = cleaned in cls.SOFT_FILLERS and (index == 0 or index == len(words) - 1)
+                is_filler = cleaned in cls.HARD_FILLERS or soft_edge_filler
+                if remove_fillers and is_filler:
+                    removed_fillers.append((max(0.0, float(word.start)), max(0.0, float(word.end))))
+                else:
+                    retained_words.append(word)
 
-        if not clean_segments:
+        retained_words.sort(key=lambda word: (word.start, word.end))
+        removed_fillers.sort()
+        filler_starts = [start for start, _ in removed_fillers]
+        if not retained_words:
             return []
 
-        speech_blocks = [list(clean_segments[0])]
-        for seg_words in clean_segments[1:]:
-            gap = seg_words[0].start - speech_blocks[-1][-1].end
-            if gap <= max_pause:
-                speech_blocks[-1].extend(seg_words)
+        # Build natural speech blocks first. The removed word timestamps are
+        # retained separately so the audio itself can be cut around each filler.
+        blocks = [[retained_words[0]]]
+        for word in retained_words[1:]:
+            previous = blocks[-1][-1]
+            silence_gap = float(word.start) - float(previous.end)
+            punctuation_break = any(previous.word.strip().endswith(mark) for mark in cls.STRONG_PUNCTUATION)
+            if silence_gap > max_pause or punctuation_break:
+                blocks.append([word])
             else:
-                speech_blocks.append(list(seg_words))
+                blocks[-1].append(word)
 
-        segments = []
-        for block in speech_blocks:
-            start = max(0.0, block[0].start - pre_pad)
-            end = block[-1].end + post_pad
-            if (end - start) >= min_clip_duration:
-                text = " ".join(w.word for w in block)
-                segments.append({"start": start, "end": end, "text": text})
+        raw_blocks = [
+            {
+                "start": float(block[0].start),
+                "end": float(block[-1].end),
+                "words": block,
+            }
+            for block in blocks
+        ]
 
-        if not segments:
-            return []
+        candidates = []
+        for index, block in enumerate(raw_blocks):
+            start = max(0.0, block["start"] - pre_pad)
+            end = min(audio_duration, block["end"] + post_pad)
 
-        # Merge di sicurezza
-        merged = [segments[0]]
-        for seg in segments[1:]:
-            if seg["start"] <= merged[-1]["end"]:
-                merged[-1]["end"] = max(merged[-1]["end"], seg["end"])
-                merged[-1]["text"] += " " + seg["text"]
-            else:
-                merged.append(seg)
+            if index > 0:
+                previous = raw_blocks[index - 1]
+                silence = max(0.0, block["start"] - previous["end"])
+                if silence < pre_pad + post_pad:
+                    start = max(start, previous["end"] + silence / 2)
+            if index < len(raw_blocks) - 1:
+                following = raw_blocks[index + 1]
+                silence = max(0.0, following["start"] - block["end"])
+                if silence < pre_pad + post_pad:
+                    end = min(end, block["end"] + silence / 2)
+            candidates.append((start, end, block["words"]))
 
-        return merged
+        result = []
+        for start, end, words in candidates:
+            cursor = start
+            cuts = []
+            if remove_fillers:
+                filler_index = bisect_left(filler_starts, start - 0.01)
+                while filler_index < len(removed_fillers):
+                    filler_start, filler_end = removed_fillers[filler_index]
+                    if filler_start - 0.01 >= end:
+                        break
+                    # A few milliseconds around the model timestamp prevents a
+                    # consonant tail from leaking into the exported clip.
+                    cut_start = max(start, filler_start - 0.01)
+                    cut_end = min(end, filler_end + 0.01)
+                    if cut_end > cursor and cut_start < end:
+                        cuts.append((max(cursor, cut_start), cut_end))
+                    filler_index += 1
+            intervals = []
+            for cut_start, cut_end in cuts:
+                if cut_start > cursor:
+                    intervals.append((cursor, cut_start))
+                cursor = max(cursor, cut_end)
+            if cursor < end:
+                intervals.append((cursor, end))
+
+            for interval_start, interval_end in intervals:
+                interval_words = [
+                    word
+                    for word in words
+                    if interval_start - 0.005 <= (float(word.start) + float(word.end)) / 2 <= interval_end + 0.005
+                ]
+                if interval_words and interval_end - interval_start >= min_clip_duration:
+                    result.append(
+                        {
+                            "start": interval_start,
+                            "end": interval_end,
+                            "text": " ".join(word.word.strip() for word in interval_words),
+                        }
+                    )
+
+        # Guard against overlapping word timestamps. Keep the boundary halfway
+        # between clips so a frame is never rendered twice.
+        result.sort(key=lambda segment: (segment["start"], segment["end"]))
+        for index in range(1, len(result)):
+            previous = result[index - 1]
+            current = result[index]
+            if current["start"] < previous["end"]:
+                boundary = (current["start"] + previous["end"]) / 2
+                previous["end"] = boundary
+                current["start"] = boundary
+        return [segment for segment in result if segment["end"] > segment["start"]]

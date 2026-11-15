@@ -1,330 +1,585 @@
-import os
-import gc
-import tempfile
-from typing import List
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-import signal
+"""Local API used by the Klipp desktop application."""
 
-# Librerie Video/Audio
-from moviepy import VideoFileClip, concatenate_videoclips
-from moviepy.video.fx import Resize, Crop
-from moviepy.audio.fx import AudioFadeIn, AudioFadeOut
+import gc
+import os
+import platform
+import secrets
+import subprocess
+import tempfile
+import threading
+from pathlib import Path
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from moviepy import VideoFileClip
+from pydantic import BaseModel, Field
 
 from engine import SemanticVideoEngine
-from subtitles import generate_srt
 from nle_export import export_premiere_xml
+from subtitles import generate_srt
 
-app = FastAPI()
 
-# Inizializzazione della variabile globale
-current_progress = 0.0
-current_status = "Inattivo"
+API_TOKEN = os.environ.get("KLIPP_API_TOKEN", "")
+ALLOWED_ORIGINS = [
+    "tauri://localhost",
+    "https://tauri.localhost",
+    "http://tauri.localhost",
+    "http://localhost:1420",
+    "http://127.0.0.1:1420",
+]
 
+app = FastAPI(title="Klipp Local Engine", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"], 
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
-# MODELLI DATI
+_job_lock = threading.Lock()
+_state_lock = threading.Lock()
+_current_progress: float | None = 0.0
+_current_status = "Inizializzazione"
+
+
+def _set_job_state(status: str, progress: float | None = None) -> None:
+    global _current_status, _current_progress
+    with _state_lock:
+        _current_status = status
+        if progress is not None:
+            _current_progress = max(0.0, min(1.0, progress))
+
+
+def _set_indeterminate_state(status: str) -> None:
+    global _current_status, _current_progress
+    with _state_lock:
+        _current_status = status
+        _current_progress = None
+
+
+def _begin_job(status: str) -> None:
+    if not _job_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="Un'altra elaborazione è già in corso.")
+    _set_job_state(status, 0.0)
+
+
+def _end_job() -> None:
+    _set_job_state("Inattivo", 0.0)
+    _job_lock.release()
+
+
+@app.middleware("http")
+async def require_local_app_token(request: Request, call_next):
+    # CORS preflight requests do not carry Authorization. They are constrained
+    # by the explicit origin list above; all actual API requests require a token.
+    if request.method != "OPTIONS":
+        supplied = request.headers.get("authorization", "")
+        expected = f"Bearer {API_TOKEN}" if API_TOKEN else ""
+        if not expected or not secrets.compare_digest(supplied, expected):
+            from fastapi.responses import JSONResponse
+
+            return JSONResponse(status_code=401, content={"detail": "Richiesta non autorizzata."})
+    return await call_next(request)
+
+
 class AnalyzeRequest(BaseModel):
-    video_path: str
-    language: str
-    model_size: str
+    video_path: str = Field(min_length=1, max_length=4096)
+    language: Literal["Auto-detect", "Italiano", "English"]
+    model_size: Literal["tiny", "base", "small", "medium"]
     remove_fillers: bool
-    max_pause: float
-    pre_pad: float
-    post_pad: float
+    max_pause: float = Field(ge=0.4, le=2.0, allow_inf_nan=False)
+    pre_pad: float = Field(ge=0.0, le=0.5, allow_inf_nan=False)
+    post_pad: float = Field(ge=0.0, le=0.75, allow_inf_nan=False)
+
 
 class Segment(BaseModel):
-    id: int
-    start: float
-    end: float
-    text: str
+    id: int = Field(ge=0)
+    start: float = Field(ge=0, allow_inf_nan=False)
+    end: float = Field(gt=0, allow_inf_nan=False)
+    text: str = Field(max_length=10000)
     selected: bool
 
+
 class ExportRequest(BaseModel):
-    video_path: str
-    export_path: str
-    segments: List[Segment]
+    video_path: str = Field(min_length=1, max_length=4096)
+    export_path: str = Field(min_length=1, max_length=4096)
+    segments: list[Segment] = Field(min_length=1, max_length=100000)
     generate_srt: bool
     generate_xml: bool
     apply_zoom: bool
 
-def detect_hardware_config():
-    """
-    Individua il sistema operativo e l'hardware disponibile per selezionare
-    il miglior codec H.264 accelerato via GPU.
-    """
-    sys_platform = platform.system()
-    
-    # Se si è su macOS, si usa VideoToolbox nativo di Apple
-    if sys_platform == "Darwin":
-        return {
-            "codec": "h264_videotoolbox",
-            "bitrate": "8000k",
-            "ffmpeg_params": ["-pix_fmt", "yuv420p", "-movflags", "+faststart"]
-        }
-        
-    # Configurazione di riserva standard (CPU) per Windows e Linux
-    cpu_fallback = {
+
+def _input_video(path_value: str) -> Path:
+    path = Path(path_value).expanduser().resolve()
+    if path.suffix.lower() not in {".mp4", ".mov", ".mkv"}:
+        raise HTTPException(status_code=400, detail="Formato video non supportato.")
+    if not path.is_file():
+        raise HTTPException(status_code=400, detail="Il file video non esiste o non è accessibile.")
+    return path
+
+
+def _output_video(path_value: str, source: Path) -> Path:
+    path = Path(path_value).expanduser().resolve()
+    if path.suffix.lower() != ".mp4":
+        raise HTTPException(status_code=400, detail="Scegli un percorso di esportazione .mp4.")
+    if path == source:
+        raise HTTPException(status_code=400, detail="Il file esportato non può sovrascrivere il video originale.")
+    if not path.parent.is_dir():
+        raise HTTPException(status_code=400, detail="La cartella di destinazione non esiste.")
+    return path
+
+
+def _language_code(language: str) -> str:
+    return {"Italiano": "it", "English": "en", "Auto-detect": "auto"}[language]
+
+
+def _software_encoder_config() -> dict:
+    return {
         "codec": "libx264",
         "preset": "medium",
-        "ffmpeg_params": ["-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+        "ffmpeg_params": ["-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart"],
     }
-    
-    # 2. Per Windows e Linux, si interroga FFmpeg per capire che GPU è installata
+
+
+def detect_hardware_config(width: int = 1920, height: int = 1080, fps: float = 30.0) -> dict:
+    """Choose an encoder present in the bundled FFmpeg; rendering has a CPU fallback."""
+    # Keep a similar bits-per-pixel budget across common resolutions instead
+    # of using one low bitrate for both HD and 4K exports.
+    bitrate_kbps = max(3000, min(50000, int(round(width * height * fps * 0.12 / 1000))))
+    bitrate = f"{bitrate_kbps}k"
     try:
-        import subprocess
         import imageio_ffmpeg
+
         ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
-        
-        # Si chiede a FFmpeg la lista dei codec supportati dal pc
-        res = subprocess.run([ffmpeg_exe, "-encoders"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=2)
-        available_encoders = res.stdout
-        
-        # Test NVIDIA NVENC
-        if "h264_nvenc" in available_encoders:
-            return {
-                "codec": "h264_nvenc",
-                "bitrate": "8000k",
-                "ffmpeg_params": ["-pix_fmt", "yuv420p", "-movflags", "+faststart"]
-            }
-        
-        # Test AMD AMF
-        elif "h264_amf" in available_encoders and sys_platform == "Windows":
-            return {
-                "codec": "h264_amf",
-                "bitrate": "8000k",
-                "ffmpeg_params": ["-pix_fmt", "yuv420p", "-movflags", "+faststart"]
-            }
-            
-        # Test Intel QuickSync
-        elif "h264_qsv" in available_encoders:
-            return {
-                "codec": "h264_qsv",
-                "bitrate": "8000k",
-                "ffmpeg_params": ["-pix_fmt", "yuv420p", "-movflags", "+faststart"]
-            }
-            
+        result = subprocess.run(
+            [ffmpeg_exe, "-hide_banner", "-encoders"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        encoders = result.stdout
     except Exception:
-        pass # Se il controllo fallisce, si usa la CPU
-        
-    return cpu_fallback
+        return _software_encoder_config()
 
-# ENDPOINT 1: ANALYZE 
+    candidates = []
+    if platform.system() == "Darwin":
+        candidates.append(("h264_videotoolbox", {"bitrate": bitrate}))
+    if platform.system() == "Windows":
+        candidates.extend(
+            [
+                ("h264_nvenc", {"bitrate": bitrate}),
+                ("h264_amf", {"bitrate": bitrate}),
+                ("h264_qsv", {"bitrate": bitrate}),
+            ]
+        )
+    for codec, options in candidates:
+        if codec in encoders:
+            return {
+                "codec": codec,
+                **options,
+                "ffmpeg_params": ["-pix_fmt", "yuv420p", "-movflags", "+faststart"],
+            }
+    return _software_encoder_config()
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
 @app.post("/analyze")
-async def analyze_video(req: AnalyzeRequest):
-    # 1. Si usereanno le variabili globali dello stato
-    global current_status, current_progress
-    current_progress = 0.0
-    current_status = "Inizializzazione modello Whisper IA (Download al primo avvio, attendere...)"
-
-    temp_dir = tempfile.mkdtemp()
-    temp_audio = os.path.join(temp_dir, "temp_extracted_audio.wav")
-    
+def analyze_video(req: AnalyzeRequest):
+    _begin_job("Preparazione video…")
     video = None
     try:
-        video = VideoFileClip(req.video_path)
+        video_path = _input_video(req.video_path)
+        video = VideoFileClip(str(video_path))
         if video.audio is None:
-            raise HTTPException(status_code=400, detail="Il video non contiene traccia audio.")
+            raise HTTPException(status_code=400, detail="Il video non contiene una traccia audio.")
 
-        # Estrazione traccia audio temporanea
-        video.audio.write_audiofile(temp_audio, fps=16000, nbytes=2, ffmpeg_params=["-ac", "1"], logger=None)
-        lang_code = "auto" if req.language == "Auto-detect" else req.language[:2].lower()
+        _set_job_state("Estrazione audio…", 0.05)
+        with tempfile.TemporaryDirectory(prefix="klipp-") as temp_dir:
+            temp_audio = Path(temp_dir) / "audio.wav"
+            video.audio.write_audiofile(
+                str(temp_audio),
+                fps=16000,
+                nbytes=2,
+                ffmpeg_params=["-ac", "1"],
+                logger=None,
+            )
+            _set_indeterminate_state("Caricamento modello e trascrizione…")
+            raw_segments = SemanticVideoEngine.calculate_smart_cuts(
+                audio_path=str(temp_audio),
+                model_size=req.model_size,
+                language=_language_code(req.language),
+                remove_fillers=req.remove_fillers,
+                max_pause=req.max_pause,
+                pre_pad=req.pre_pad,
+                post_pad=req.post_pad,
+            )
 
-        # 2. Si cambia lo stato subito prima del calcolo dell'IA
-        current_status = "Analisi audio e trascrizione intelligente in corso..."
+        if not raw_segments:
+            raise HTTPException(
+                status_code=422,
+                detail="Non ho trovato parlato utilizzabile. Prova un altro video o un modello più preciso.",
+            )
+        _set_job_state("Preparazione della trascrizione…", 0.95)
+        return {
+            "segments": [
+                {"id": i, "start": seg["start"], "end": seg["end"], "text": seg["text"], "selected": True}
+                for i, seg in enumerate(raw_segments, start=1)
+            ]
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Errore durante l'analisi: {exc}") from exc
+    finally:
+        try:
+            if video is not None:
+                try:
+                    video.close()
+                except Exception:
+                    pass
+            gc.collect()
+        finally:
+            _end_job()
 
-        # Chiama il SemanticVideoEngine
-        raw_segments = SemanticVideoEngine.calculate_smart_cuts(
-            audio_path=temp_audio,
-            model_size=req.model_size,
-            language=lang_code,
-            remove_fillers=req.remove_fillers,
-            max_pause=req.max_pause,
-            pre_pad=req.pre_pad,
-            post_pad=req.post_pad
+
+@app.get("/progress")
+def get_progress():
+    with _state_lock:
+        return {"progress": _current_progress, "status": _current_status}
+
+
+def _ffmpeg_filter_number(value: float) -> str:
+    return f"{float(value):.6f}"
+
+
+def _run_ffmpeg_render(
+    ffmpeg_exe: str,
+    source_path: Path,
+    output_path: Path,
+    segments: list[dict],
+    *,
+    width: int,
+    height: int,
+    fps: float,
+    output_duration: float,
+    encoder: dict,
+    threads: int,
+    on_progress,
+) -> None:
+    filters = []
+    concat_inputs = []
+    for index, segment in enumerate(segments):
+        start = _ffmpeg_filter_number(segment["master_start"])
+        end = _ffmpeg_filter_number(segment["master_end"])
+        duration = max(0.01, segment["master_end"] - segment["master_start"])
+        video_filter = (
+            f"[0:v:0]trim=start={start}:end={end},setpts=PTS-STARTPTS,"
+        )
+        if segment["zoom"]:
+            video_filter += (
+                f"scale=ceil(iw*1.12/2)*2:ceil(ih*1.12/2)*2:flags=lanczos,"
+            )
+        video_filter += (
+            f"crop={width}:{height}:floor((iw-{width})/2):floor((ih-{height})/2),"
+            f"setsar=1,format=yuv420p[v{index}]"
+        )
+        filters.append(video_filter)
+
+        fade = min(0.015, duration / 2)
+        fade_start = max(0.0, duration - fade)
+        audio_filter = (
+            f"[0:a:0]atrim=start={start}:end={end},asetpts=PTS-STARTPTS,"
+            f"afade=t=in:st=0:d={_ffmpeg_filter_number(fade)},"
+            f"afade=t=out:st={_ffmpeg_filter_number(fade_start)}:d={_ffmpeg_filter_number(fade)}[a{index}]"
+        )
+        filters.append(audio_filter)
+        concat_inputs.extend([f"[v{index}]", f"[a{index}]"])
+
+    filters.append(
+        "".join(concat_inputs)
+        + f"concat=n={len(segments)}:v=1:a=1[vout][aout]"
+    )
+    filter_graph = ";".join(filters)
+    filter_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".ffscript", delete=False) as graph_file:
+            graph_file.write(filter_graph)
+            filter_path = Path(graph_file.name)
+        command = [
+            ffmpeg_exe,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+            str(source_path),
+            "-filter_complex_threads",
+            str(min(threads, 4)),
+            "-filter_complex_script",
+            str(filter_path),
+            "-map",
+            "[vout]",
+            "-map",
+            "[aout]",
+            "-c:v",
+            encoder["codec"],
+        ]
+        if encoder.get("preset"):
+            command.extend(["-preset", encoder["preset"]])
+        if encoder.get("bitrate"):
+            command.extend(["-b:v", encoder["bitrate"]])
+        command.extend(encoder.get("ffmpeg_params", []))
+        command.extend(
+            [
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-r",
+                str(fps),
+                "-fps_mode",
+                "cfr",
+                "-threads",
+                str(threads),
+                "-stats_period",
+                "0.5",
+                "-progress",
+                "pipe:1",
+                "-nostats",
+                str(output_path),
+            ]
         )
 
-        react_segments = [
-            {"id": i + 1, "start": seg["start"], "end": seg["end"], "text": seg["text"], "selected": True}
-            for i, seg in enumerate(raw_segments)
-        ]
+        with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as error_log:
+            process = subprocess.Popen(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=error_log,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+            )
+            try:
+                assert process.stdout is not None
+                for line in process.stdout:
+                    key, separator, value = line.strip().partition("=")
+                    if separator and key == "out_time_ms":
+                        try:
+                            fraction = int(value) / (output_duration * 1_000_000)
+                            on_progress(fraction)
+                        except (ValueError, ZeroDivisionError):
+                            pass
+                    elif separator and key == "progress" and value == "end":
+                        on_progress(1.0)
+                return_code = process.wait()
+            except BaseException:
+                process.kill()
+                process.wait()
+                raise
 
-        # 3. Si reimposta lo stato a Inattivo prima di mandare i dati a React
-        current_status = "Inattivo"
-        return {"segments": react_segments}
-
-    except Exception as e:
-        current_status = "Inattivo" # In caso di errore si resetta lo stato
-        raise HTTPException(status_code=500, detail=str(e))
+            if return_code:
+                error_log.seek(0)
+                error = error_log.read()[-4000:].strip()
+                raise RuntimeError(error or f"FFmpeg si è chiuso con codice {return_code}.")
     finally:
-        if video: video.close()
-        try:
-            if os.path.exists(temp_audio): os.remove(temp_audio)
-            os.rmdir(temp_dir)
-        except:
-            pass
-        gc.collect()
+        if filter_path is not None:
+            filter_path.unlink(missing_ok=True)
 
-# ENDPOINT 2: PROGRESS 
-@app.get("/progress")
-async def get_progress():
-    """
-    Ritorna la stat. progresso attuale del rendering calcolato da MoviePy
-    """
-    global current_progress, current_status
-    return {"progress": current_progress,
-            "status": current_status
-    }
 
-# ENDPOINT 3: SHUTDOWN 
-@app.post("/shutdown")
-async def shutdown_server():
-    """
-    Arresta il server, dando prima il tempo a FastAPI
-    di inviare la risposta HTTP di conferma a Tauri.
-    """
-    import threading
-    import time
-    import os
-
-    def self_destruct():
-        time.sleep(0.15)  # 150 millisecondi per risposta HTTP
-        os._exit(0)       # Arresta uvicorn e ripulisce le risorse
-
-    # Si avvia il timer di spegnimento in background
-    threading.Thread(target=self_destruct, daemon=True).start()
-    return {"status": "shutdown_initiated"}
-
-# ENDPOINT 4: EXPORT
-@app.post("/export")
-async def export_video(req: ExportRequest):
-    global current_status
-    current_status = "Rendering video definitivo e ottimizzazione hardware..."
-    
-    video = None
-    clips = []
-    final_video = None
-    montage_segments = []
-    
-    selected_segments = [s for s in req.segments if s.selected]
-    if not selected_segments:
-        raise HTTPException(status_code=400, detail="Nessun segmento selezionato.")
-
+def _render_with_fallback(
+    ffmpeg_exe: str,
+    source_path: Path,
+    output_path: Path,
+    segments: list[dict],
+    *,
+    width: int,
+    height: int,
+    fps: float,
+    output_duration: float,
+    threads: int,
+    on_progress,
+) -> None:
+    encoder = detect_hardware_config(width, height, fps)
     try:
-        video = VideoFileClip(req.video_path)
+        _run_ffmpeg_render(
+            ffmpeg_exe,
+            source_path,
+            output_path,
+            segments,
+            width=width,
+            height=height,
+            fps=fps,
+            output_duration=output_duration,
+            encoder=encoder,
+            threads=threads,
+            on_progress=on_progress,
+        )
+    except Exception:
+        if encoder["codec"] == "libx264":
+            raise
+        output_path.unlink(missing_ok=True)
+        _run_ffmpeg_render(
+            ffmpeg_exe,
+            source_path,
+            output_path,
+            segments,
+            width=width,
+            height=height,
+            fps=fps,
+            output_duration=output_duration,
+            encoder=_software_encoder_config(),
+            threads=threads,
+            on_progress=on_progress,
+        )
+
+
+@app.post("/export")
+def export_video(req: ExportRequest):
+    _begin_job("Preparazione esportazione…")
+    video = None
+    temp_paths: list[Path] = []
+    try:
+        source_path = _input_video(req.video_path)
+        output_path = _output_video(req.export_path, source_path)
+        selected = sorted((s for s in req.segments if s.selected), key=lambda s: (s.start, s.end))
+        if not selected:
+            raise HTTPException(status_code=400, detail="Seleziona almeno un segmento da esportare.")
+
+        video = VideoFileClip(str(source_path))
+        if not video.fps or video.fps <= 0 or not video.duration or video.duration <= 0:
+            raise HTTPException(status_code=422, detail="Il video non ha durata o frame rate validi.")
+        if video.audio is None:
+            raise HTTPException(status_code=400, detail="Il video originale non contiene una traccia audio.")
+
         current_time = 0.0
-        prev_original_end = 0.0
+        previous_source_end = 0.0
+        montage_segments = []
+        target_width = max(2, int(video.w) - (int(video.w) % 2))
+        target_height = max(2, int(video.h) - (int(video.h) % 2))
 
-        for i, seg in enumerate(selected_segments):
-            start_sec = seg.start
-            end_sec = min(video.duration, seg.end)
-            if start_sec >= video.duration or start_sec >= end_sec:
+        for segment in selected:
+            start = max(0.0, float(segment.start))
+            end = min(float(video.duration), float(segment.end))
+            if start >= video.duration or start >= end:
                 continue
+            if montage_segments and start < previous_source_end - 0.001:
+                raise HTTPException(status_code=422, detail="I segmenti selezionati si sovrappongono.")
 
-            subclip = video.subclipped(start_sec, end_sec)
-            clip_dur = subclip.duration
-            gap_from_prev = start_sec - prev_original_end
+            gap_from_previous = start - previous_source_end
+            zoom = req.apply_zoom and bool(montage_segments) and gap_from_previous >= 0.3
+            clip_duration = end - start
+            montage_segments.append(
+                {
+                    "start": current_time,
+                    "end": current_time + clip_duration,
+                    "text": " ".join(segment.text.split()),
+                    "master_start": start,
+                    "master_end": end,
+                    "timeline_start": current_time,
+                    "timeline_end": current_time + clip_duration,
+                    "zoom": zoom,
+                }
+            )
+            current_time += clip_duration
+            previous_source_end = end
 
-            # Logica Smart Zoom
-            if req.apply_zoom and i > 0 and gap_from_prev >= 0.3:
-                w, h = subclip.size
-                w, h = w - (w % 2), h - (h % 2)
-                zoomed = subclip.with_effects([Resize(1.12)])
-                subclip = zoomed.with_effects([
-                    Crop(x_center=zoomed.w/2, y_center=zoomed.h/2, width=w, height=h)
-                ])
-            prev_original_end = end_sec
+        if not montage_segments:
+            raise HTTPException(status_code=400, detail="Nessun segmento valido da esportare.")
 
-            # Dissolvenze audio 
-            if subclip.audio is not None:
-                fade_dur = 0.015
-                subclip = subclip.with_audio(subclip.audio.with_effects(
-                    [AudioFadeIn(fade_dur), AudioFadeOut(fade_dur)]))
+        def render_callback(fraction):
+            _set_job_state("Rendering video…", fraction)
 
-            clips.append(subclip)
+        import imageio_ffmpeg
 
-            # Preparazione dati per SRT e XML
-            montage_segments.append({
-                "start": current_time, "end": current_time + clip_dur, "text": seg.text,
-                "master_start": start_sec, "master_end": end_sec,
-                "timeline_start": current_time, "timeline_end": current_time + clip_dur,
-            })
-            current_time += clip_dur
+        ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+        render_threads = min(os.cpu_count() or 4, 8)
 
-        # RENDERING FINALE
-        final_video = concatenate_videoclips(clips, method="chain")
-        
-        output_name = req.export_path
+        # Render beside the target and only replace it after all requested files
+        # have been generated successfully.
+        def temp_output(suffix: str) -> Path:
+            fd, name = tempfile.mkstemp(prefix=f".{output_path.stem}-", suffix=suffix, dir=output_path.parent)
+            os.close(fd)
+            path = Path(name)
+            path.unlink(missing_ok=True)
+            temp_paths.append(path)
+            return path
 
-        global current_progress
-        current_progress = 0.0
+        video_temp = temp_output(".mp4")
+        _render_with_fallback(
+            ffmpeg_exe,
+            source_path,
+            video_temp,
+            montage_segments,
+            width=target_width,
+            height=target_height,
+            fps=video.fps,
+            output_duration=current_time,
+            threads=render_threads,
+            on_progress=render_callback,
+        )
 
-        def render_callback(fraction, elapsed, eta_seconds):
-            global current_progress
-            current_progress = fraction
-
-        logger = RenderLogger(render_callback)
-
-        # Configurazione base per tutti gli os
-        write_kwargs = {
-            "audio_codec": "aac",
-            "audio_bitrate": "192k",
-            "fps": video.fps,
-            "threads": os.cpu_count() or 4,
-            "logger": logger
-        }
-
-        # Rileva automaticamente l'hardware
-        best_hw_config = detect_hardware_config()
-        write_kwargs.update(best_hw_config)
-
-        # Avvia il rendering sfruttando la GPU
-        final_video.write_videofile(output_name, **write_kwargs)
-
-        # Esportazione Sottotitoli
+        srt_temp = None
+        xml_temp = None
         if req.generate_srt:
-            srt_path = os.path.splitext(output_name)[0] + ".srt"
-            generate_srt(montage_segments, srt_path)
-            
-        # Genera l'XML solo se richiesto da React
+            srt_temp = temp_output(".srt")
+            generate_srt(montage_segments, str(srt_temp))
         if req.generate_xml:
-            xml_path = os.path.splitext(output_name)[0] + "_premiere.xml"
-            export_premiere_xml("Klipp Sequence", req.video_path, video.fps, montage_segments, xml_path)
+            xml_temp = temp_output(".xml")
+            export_premiere_xml(
+                "Klipp Sequence", str(source_path), video.fps, montage_segments, str(xml_temp),
+                width=target_width, height=target_height, duration=video.duration,
+                has_audio=True,
+            )
 
-        current_status = "Inattivo"
-        return {"status": "success", "message": f"Elaborazione completata!\nFile salvati in:\n{os.path.dirname(output_name)}"}
+        _set_job_state("Salvataggio file…", 0.98)
+        os.replace(video_temp, output_path)
+        if srt_temp is not None:
+            os.replace(srt_temp, output_path.with_suffix(".srt"))
+        if xml_temp is not None:
+            os.replace(xml_temp, output_path.with_name(f"{output_path.stem}_premiere.xml"))
 
-    except Exception as e:
-        current_status = "Inattivo"
-        raise HTTPException(status_code=500, detail=str(e))
+        _set_job_state("Esportazione completata.", 1.0)
+        return {
+            "status": "success",
+            "message": f"Esportazione completata.\n\n{output_path.parent}",
+            "files": {
+                "video": str(output_path),
+                "srt": str(output_path.with_suffix(".srt")) if req.generate_srt else None,
+                "premiere_xml": str(output_path.with_name(f"{output_path.stem}_premiere.xml")) if req.generate_xml else None,
+            },
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Errore durante l'esportazione: {exc}") from exc
     finally:
-        if video: video.close()
-        for c in clips:
-            try: c.close()
-            except: pass
-        if final_video:
-            try: final_video.close()
-            except: pass
-        gc.collect()
-        
+        try:
+            for path in temp_paths:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            if video is not None:
+                try:
+                    video.close()
+                except Exception:
+                    pass
+            gc.collect()
+        finally:
+            _end_job()
+
+
 if __name__ == "__main__":
     import uvicorn
-    import sys
-    
-    # Di base usa la 8000, ma se Rust passa un'altra porta come argomento, usa quella
-    port = 8000
-    if len(sys.argv) > 1:
-        try:
-            port = int(sys.argv[1])
-        except ValueError:
-            pass
-            
-    # reload=False. In produzione il codice è statico e immutabile
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+
+    port = int(os.environ.get("KLIPP_PORT", "8000"))
+    uvicorn.run(app, host="127.0.0.1", port=port, access_log=False, log_level="warning")

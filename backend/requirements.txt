@@ -1,0 +1,9 @@
+# Python 3.11 is used for reproducible Windows and macOS sidecar builds.
+fastapi==0.159.1
+uvicorn==0.53.0
+pydantic==2.14.1
+moviepy==2.2.1
+faster-whisper==1.2.1
+ctranslate2==4.8.3
+imageio-ffmpeg==0.6.0
+PyInstaller==6.22.3

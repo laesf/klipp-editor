@@ -1,7 +1,5 @@
 """Generazione sottotitoli SRT."""
 
-import os
-
 def generate_srt(segments, output_path):
     """
     segments: lista di dict con 'start', 'end', 'text' (timeline montata).
@@ -10,11 +8,12 @@ def generate_srt(segments, output_path):
         for i, seg in enumerate(segments, start=1):
             start_ts = _seconds_to_srt_time(seg["start"])
             end_ts = _seconds_to_srt_time(seg["end"])
-            f.write(f"{i}\n{start_ts} --> {end_ts}\n{seg['text']}\n\n")
+            text = " ".join(str(seg.get("text", "")).split())
+            f.write(f"{i}\n{start_ts} --> {end_ts}\n{text}\n\n")
 
 def _seconds_to_srt_time(seconds):
-    ms = int((seconds % 1) * 1000)
-    s = int(seconds) % 60
-    m = (int(seconds) // 60) % 60
-    h = int(seconds) // 3600
+    total_ms = max(0, int(round(float(seconds) * 1000)))
+    total_seconds, ms = divmod(total_ms, 1000)
+    total_minutes, s = divmod(total_seconds, 60)
+    h, m = divmod(total_minutes, 60)
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"

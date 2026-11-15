@@ -5,10 +5,15 @@ class InterruptedError(Exception):
     pass
 
 class RenderLogger(ProgressBarLogger):
-    def __init__(self, callback):
+    def __init__(self, on_progress):
         super().__init__()
-        self.callback = callback
+        self.on_progress = on_progress
         self._start_time = time.time()
+
+    def callback(self, **kwargs):
+        # 3. BONUS: Sovrascriviamo il metodo originale (vuoto) per silenziare
+        # i messaggi di MoviePy nel terminale e mantenerlo pulito
+        pass
 
     def bars_callback(self, bar, attr, value, old_value=None):
         if bar == "t":
@@ -18,6 +23,6 @@ class RenderLogger(ProgressBarLogger):
                 elapsed = time.time() - self._start_time
                 if fraction > 0:
                     eta_seconds = (elapsed / fraction) * (1 - fraction)
-                    self.callback(fraction, elapsed, eta_seconds)
+                    self.on_progress(fraction, elapsed, eta_seconds)
                 else:
-                    self.callback(fraction, elapsed, None)
+                    self.on_progress(fraction, elapsed, None)
