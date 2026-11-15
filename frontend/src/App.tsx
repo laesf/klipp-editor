@@ -7,7 +7,6 @@ interface BackendConnection {
   token: string;
 }
 
-// INTERFACCIA SEGMENT
 interface Segment {
   id: number;
   start: number;
@@ -48,23 +47,21 @@ const EDITING_STYLES: Record<Exclude<EditingStyle, "custom">, {
 };
 
 export default function App() {
-  // STATI DELLA SIDEBAR
   const [editingStyle, setEditingStyle] = useState<EditingStyle>("dynamic");
   const [removeFillers, setRemoveFillers] = useState(true);
   const [smartZoom, setSmartZoom] = useState(true);
   const [generateSrt, setGenerateSrt] = useState(true);
-  const [generateXml, setGenerateXml] = useState(false); // Scelta per Premiere Pro (Opzionale)
+  const [generateXml, setGenerateXml] = useState(false);
   const [reviewCuts, setReviewCuts] = useState(false);
 
-  const [pauseSlider, setPauseSlider] = useState(0.45); // Era 0.6
-  const [prePad, setPrePad] = useState(0.10);           // Era 0.15
-  const [postPad, setPostPad] = useState(0.20);         // Era 0.35
+  const [pauseSlider, setPauseSlider] = useState(0.45);
+  const [prePad, setPrePad] = useState(0.10);
+  const [postPad, setPostPad] = useState(0.20);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const [language, setLanguage] = useState("Italiano");
   const [modelSize, setModelSize] = useState("base");
 
-  // STATI LOGICI
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [appStep, setAppStep] = useState<"upload" | "processing" | "editor">(
     "upload",
@@ -72,37 +69,35 @@ export default function App() {
   const [segments, setSegments] = useState<Segment[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // STATI UX, SINCRONIZZAZIONE E PREVIEW
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [videoDuration, setVideoDuration] = useState<number>(0);
   const [renderProgress, setRenderProgress] = useState<number>(0);
   const [renderStatus, setRenderStatus] = useState("Avvio del motore locale…");
   const [backendConnection, setBackendConnection] = useState<BackendConnection | null>(null);
   const [backendError, setBackendError] = useState<string | null>(null);
-  const [isTranscriptVisible, setIsTranscriptVisible] = useState(true); // Pannello a comparsa cinetica
+  const [isTranscriptVisible, setIsTranscriptVisible] = useState(true);
 
   const videoRef = useRef<HTMLVideoElement>(null);
 
   const activeSegmentRef = useRef<HTMLDivElement>(null);
 
-  // Trova l'ID del segmento attualmente in riproduzione
   const activeSegment = segments.find(
     (seg) => currentTime >= seg.start && currentTime <= seg.end
   );
   const activeSegmentId = activeSegment ? activeSegment.id : null;
 
-  // L'Effetto Cinematografico: scrolla morbido verso il centro
+  // Keep the segment being played centred in the transcript.
   useEffect(() => {
     if (activeSegmentRef.current) {
       activeSegmentRef.current.scrollIntoView({
         behavior: "smooth",
-        block: "center", // Mantiene la frase focalizzata a metà schermo
+        block: "center",
       });
     }
-  }, [activeSegmentId]); // La magia: si attiva SOLO quando la frase cambia ID
+  }, [activeSegmentId]);
 
-  // Il server locale viene avviato da Rust insieme all'app e pubblica una porta
-  // temporanea e un token valido solo per questa sessione.
+  // The Rust host starts the local API with the app and exposes an ephemeral
+  // port and a token that is valid for this session only.
   useEffect(() => {
     let cancelled = false;
     const connect = async () => {
@@ -140,7 +135,6 @@ export default function App() {
     return () => { cancelled = true; };
   }, []);
 
-  // PROGRESSO DI ANALISI E RENDERING DAL BACKEND
   useEffect(() => {
     let interval: ReturnType<typeof setInterval> | undefined;
     if (appStep === "processing" && backendConnection) {
@@ -163,7 +157,6 @@ export default function App() {
     return () => { if (interval) clearInterval(interval); };
   }, [appStep, backendConnection]);
 
-  // SELEZIONE DEL FILE VIDEO LOCALE
   const handleSelectFile = async () => {
     try {
       const selected = await open({
@@ -186,7 +179,6 @@ export default function App() {
     }
   };
 
-  // AVVIO PROCESSO (WHISPER BACKEND)
   const handleStartIA = async () => {
     if (!selectedFile || !backendConnection) return;
     let analyzedSegments: Segment[] | null = null;
@@ -280,21 +272,17 @@ export default function App() {
     }
   };
 
-  // AVVIO ESPORTAZIONE E RENDERING FINALE
   const handleExport = async () => {
     if (!backendConnection || !selectedFile) return;
     try {
-      // 1. Si apre la finestra di salvataggio prima di toccare il backend
       const exportPath = await save({
         title: "Scegli dove salvare il video finale",
         filters: [{ name: "Video", extensions: ["mp4"] }],
         defaultPath: "video_klipp.mp4",
       });
 
-      // Se l'utente chiude la finestra o fa "Annulla", si ferma
       if (!exportPath) return;
 
-      // 2. Se ha scelto un percorso, si fa partire la schermata di caricamento
       setAppStep("processing");
       setRenderStatus("Preparazione esportazione…");
 
@@ -306,7 +294,7 @@ export default function App() {
         },
         body: JSON.stringify({
           video_path: selectedFile,
-          export_path: exportPath, // Si invia il percorso scelto a Python
+          export_path: exportPath,
           segments: segments,
           generate_srt: generateSrt,
           generate_xml: generateXml,
@@ -352,7 +340,6 @@ export default function App() {
     setErrorMsg(null);
   };
 
-  // FUNZIONI DI TIMELINE
   const toggleSegment = (id: number) => {
     setSegments((current) =>
       current.map((seg) =>
@@ -368,7 +355,6 @@ export default function App() {
     }
   };
 
-  // CALCOLO STATISTICHE TEMPO RISPARMIATO
   const totalSelectedDuration = segments.reduce(
     (acc, seg) => (seg.selected ? acc + (seg.end - seg.start) : acc),
     0,
@@ -381,7 +367,7 @@ export default function App() {
 
   return (
     <div className="flex h-screen w-screen bg-bg-base text-text-primary font-sans antialiased overflow-hidden">
-      {/* SIDEBAR SINISTRA */}
+      {/* Settings sidebar */}
       {appStep !== "editor" && (
         <aside className="w-[340px] bg-bg-elevated/80 backdrop-blur-xl shadow-2xl p-8 flex flex-col justify-between h-full shrink-0 z-10">
           <div className="space-y-8 overflow-y-auto pr-2 pb-4">
@@ -612,7 +598,7 @@ export default function App() {
         </aside>
       )}
 
-      {/* AREA PRINCIPALE */}
+      {/* Main area */}
       <main className="flex-1 p-10 flex flex-col justify-center h-full relative">
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-accent/5 rounded-full blur-[120px] -z-10 pointer-events-none" />
 
@@ -621,7 +607,7 @@ export default function App() {
             appStep === "editor" ? "max-w-6xl" : "max-w-4xl"
           }`}
         >
-          {/* FASE 1: UPLOAD */}
+          {/* Step 1: file selection */}
           {appStep === "upload" && (
             <>
               <div
@@ -671,7 +657,7 @@ export default function App() {
             </>
           )}
 
-          {/* FASE 2: ELABORAZIONE */}
+          {/* Step 2: processing */}
           {appStep === "processing" && (
             <div className="flex flex-col items-center animate-in fade-in zoom-in duration-500 w-full max-w-md mx-auto">
               <div className="w-16 h-16 border-4 border-border-glass border-t-accent rounded-full animate-spin mb-6" />
@@ -700,7 +686,7 @@ export default function App() {
             </div>
           )}
 
-          {/* FASE 3: EDITOR CON PANNELLO A SCOMPARSA ANIMATED */}
+          {/* Step 3: cut review */}
           {appStep === "editor" && (
             <div className="w-full h-[75vh] flex bg-bg-elevated border border-border-glass rounded-3xl overflow-hidden animate-in fade-in slide-in-from-bottom-8 duration-500 shadow-2xl relative">
               {errorMsg && (
@@ -708,7 +694,7 @@ export default function App() {
                   {errorMsg}
                 </div>
               )}
-              {/* COLONNA SINISTRA: MONITOR VIDEO */}
+              {/* Video preview */}
               <div
                 className={`bg-black flex flex-col justify-center items-center relative transition-all duration-500 ease-in-out ${
                   isTranscriptVisible
@@ -745,7 +731,6 @@ export default function App() {
                     </span>
                   </div>
                 )}
-                {/* Pulsante freccia fluttuante sul bordo del video */}
                 <button
                   onClick={() => setIsTranscriptVisible(!isTranscriptVisible)}
                   className="absolute right-4 top-1/2 -translate-y-1/2 z-30 bg-bg-elevated/90 backdrop-blur-xl border border-border-glass p-3 rounded-full text-accent hover:scale-110 hover:bg-bg-base shadow-2xl transition-all cursor-pointer group"
@@ -766,7 +751,7 @@ export default function App() {
                 </button>
               </div>
 
-              {/* COLONNA DESTRA: LISTA TRASCRIZIONE SINCRO */}
+              {/* Transcript */}
               <div
                 className={`flex flex-col bg-bg-elevated transition-all duration-500 ease-in-out origin-right ${
                   isTranscriptVisible
@@ -785,13 +770,12 @@ export default function App() {
 
                 <div className="flex-1 overflow-y-auto p-4 space-y-3">
                   {segments.map((seg) => {
-                    // Controllo Highlight attivo al millisecondo corrispondente
                     const isActive =
                       activeSegmentId === seg.id;
                     return (
                       <div
                         key={seg.id}
-                        ref={isActive ? activeSegmentRef : null} // <--- 3. IL GANCIO AGGIUNTO QUI
+                        ref={isActive ? activeSegmentRef : null}
                         className={`flex items-start gap-3 p-4 rounded-xl transition-all duration-200 border ${isActive ? "bg-accent/10 border-accent ring-1 ring-accent shadow-[0_0_15px_rgba(220,195,170,0.15)]" : seg.selected ? "bg-bg-glass border-border-glass" : "bg-transparent border-transparent opacity-30"}`}
                       >
                         <input
