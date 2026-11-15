@@ -2,10 +2,15 @@
 
 import gc
 from bisect import bisect_left
+from collections.abc import Callable
 from typing import Any
 import wave
 
 from faster_whisper import WhisperModel
+
+
+class JobCancelled(Exception):
+    """Raised when the user cancels a running analysis or export."""
 
 
 class SemanticVideoEngine:
@@ -25,7 +30,9 @@ class SemanticVideoEngine:
             cls._loaded_model = None
             cls._loaded_model_size = None
             gc.collect()
-        cls._loaded_model = WhisperModel(model_size, device="auto", compute_type="auto")
+        # CUDA libraries are not bundled with the app, so "auto" would pick a
+        # GPU on NVIDIA machines and then fail to load cuBLAS/cuDNN.
+        cls._loaded_model = WhisperModel(model_size, device="cpu", compute_type="auto")
         cls._loaded_model_size = model_size
         return cls._loaded_model
 
@@ -56,6 +63,7 @@ class SemanticVideoEngine:
         pre_pad: float = 0.10,
         post_pad: float = 0.20,
         min_clip_duration: float = 0.05,
+        should_cancel: Callable[[], bool] | None = None,
     ) -> list[dict[str, Any]]:
         model = cls._get_or_load_model(model_size)
         raw_segments, _ = model.transcribe(
@@ -66,7 +74,14 @@ class SemanticVideoEngine:
             condition_on_previous_text=False,
             language=language if language != "auto" else None,
         )
-        raw_segments = list(raw_segments)
+        # Transcription runs lazily while the generator is consumed, which makes
+        # each segment a natural cancellation point.
+        transcribed = []
+        for raw_segment in raw_segments:
+            if should_cancel is not None and should_cancel():
+                raise JobCancelled
+            transcribed.append(raw_segment)
+        raw_segments = transcribed
         gc.collect()
         if not raw_segments:
             return []

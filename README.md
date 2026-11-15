@@ -13,7 +13,7 @@ Install the backend dependencies in a virtual environment at the repository root
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r backend/requirements.txt
+python -m pip install -r backend/requirements-dev.txt
 ```
 
 On Windows PowerShell:
@@ -21,15 +21,15 @@ On Windows PowerShell:
 ```powershell
 py -3.11 -m venv .venv
 .venv\Scripts\Activate.ps1
-python -m pip install -r backend/requirements.txt
+python -m pip install -r backend/requirements-dev.txt
 ```
 
 In development on macOS the Rust host runs the API with `.venv/bin/python`; on Windows it uses the `python` on `PATH`, so start the app from the activated environment.
 
-Tauri checks that the bundled sidecar exists even in development, so build it once for your platform (see the target triples below), for example on Apple Silicon:
+Tauri checks that the bundled sidecar exists even in development, so build it once:
 
 ```sh
-python backend/build_sidecar.py --target aarch64-apple-darwin
+python backend/build_sidecar.py
 ```
 
 Then start the desktop app:
@@ -40,16 +40,23 @@ npm ci
 npm run tauri dev
 ```
 
-The Rust host starts the Python API for development. A release build bundles a native sidecar, so users do not need Python, Node.js, or Rust installed.
+The Rust host starts the Python API for development. A release build bundles a native sidecar, so users do not need Python, Node.js, or Rust installed. The backend output is written to `backend.log` in the app log folder (`~/Library/Logs/com.klipp.app` on macOS, `%LOCALAPPDATA%\com.klipp.app\logs` on Windows).
+
+Run the backend tests with:
+
+```sh
+cd backend
+python -m pytest
+```
 
 ## Build a local installer
 
-Run from the repository root in a terminal with the Python dependencies installed. Build the sidecar for the same operating system and architecture as the Tauri app.
+Run from the repository root in a terminal with the Python dependencies installed. The sidecar is built for the operating system and architecture of the Python interpreter running the script, so it must match the Tauri target. On macOS, pass `--codesign-identity` (or set `APPLE_SIGNING_IDENTITY`) with a Developer ID identity to sign every bundled binary for notarization.
 
 Windows x64:
 
 ```powershell
-python backend/build_sidecar.py --target x86_64-pc-windows-msvc
+python backend/build_sidecar.py
 cd frontend
 npm ci
 npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis
@@ -58,13 +65,13 @@ npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis
 macOS Apple Silicon:
 
 ```sh
-python backend/build_sidecar.py --target aarch64-apple-darwin
+python backend/build_sidecar.py
 cd frontend
 npm ci
 npm run tauri build -- --target aarch64-apple-darwin --bundles dmg
 ```
 
-For an Intel Mac, use `x86_64-apple-darwin`. Native macOS sidecar builds should be produced on a Mac of the matching architecture.
+For an Intel Mac, use the `x86_64-apple-darwin` target on an Intel Mac.
 
 ## Tagged releases
 

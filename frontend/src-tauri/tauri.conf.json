@@ -35,8 +35,8 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "externalBin": [
-      "binaries/server-backend"
-    ]
+    "resources": {
+      "binaries/server-backend/": "server-backend/"
+    }
   }
 }
