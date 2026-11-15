@@ -3,6 +3,7 @@
 import gc
 from bisect import bisect_left
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from faster_whisper import WhisperModel
@@ -13,6 +14,18 @@ SAMPLE_RATE = 16000
 
 class JobCancelled(Exception):
     """Raised when the user cancels a running analysis or export."""
+
+
+@dataclass(frozen=True)
+class Word:
+    text: str
+    start: float
+    end: float
+
+
+# Words grouped by the speech segments Whisper returned. The grouping matters:
+# soft fillers are only treated as fillers at the edge of a segment.
+Transcript = list[list[Word]]
 
 
 class SemanticVideoEngine:
@@ -43,18 +56,13 @@ class SemanticVideoEngine:
         return "".join(char for char in word_str.lower() if char.isalpha())
 
     @classmethod
-    def calculate_smart_cuts(
+    def transcribe(
         cls,
         audio: np.ndarray,
         model_size: str = "base",
         language: str = "it",
-        remove_fillers: bool = True,
-        max_pause: float = 0.45,
-        pre_pad: float = 0.10,
-        post_pad: float = 0.20,
-        min_clip_duration: float = 0.05,
         should_cancel: Callable[[], bool] | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> Transcript:
         model = cls._get_or_load_model(model_size)
         raw_segments, _ = model.transcribe(
             audio,
@@ -66,27 +74,44 @@ class SemanticVideoEngine:
         )
         # Transcription runs lazily while the generator is consumed, which makes
         # each segment a natural cancellation point.
-        transcribed = []
+        transcript = []
         for raw_segment in raw_segments:
             if should_cancel is not None and should_cancel():
                 raise JobCancelled
-            transcribed.append(raw_segment)
-        raw_segments = transcribed
+            transcript.append(
+                [
+                    Word(word.word, max(0.0, float(word.start)), max(0.0, float(word.end)))
+                    for word in raw_segment.words or []
+                ]
+            )
         gc.collect()
-        if not raw_segments:
-            return []
-        audio_duration = len(audio) / SAMPLE_RATE
+        return transcript
 
+    @classmethod
+    def plan_cuts(
+        cls,
+        transcript: Transcript,
+        duration: float,
+        remove_fillers: bool = True,
+        max_pause: float = 0.45,
+        pre_pad: float = 0.10,
+        post_pad: float = 0.20,
+        min_clip_duration: float = 0.05,
+    ) -> list[dict[str, Any]]:
+        """Choose the parts of the source to keep.
+
+        Pure and fast, so the same transcript can be re-edited with different
+        settings without running the model again.
+        """
         retained_words = []
         removed_fillers = []
-        for raw_segment in raw_segments:
-            words = list(raw_segment.words or [])
+        for words in transcript:
             for index, word in enumerate(words):
-                cleaned = cls._clean_filler(word.word)
+                cleaned = cls._clean_filler(word.text)
                 soft_edge_filler = cleaned in cls.SOFT_FILLERS and (index == 0 or index == len(words) - 1)
                 is_filler = cleaned in cls.HARD_FILLERS or soft_edge_filler
                 if remove_fillers and is_filler:
-                    removed_fillers.append((max(0.0, float(word.start)), max(0.0, float(word.end))))
+                    removed_fillers.append((word.start, word.end))
                 else:
                     retained_words.append(word)
 
@@ -101,8 +126,8 @@ class SemanticVideoEngine:
         blocks = [[retained_words[0]]]
         for word in retained_words[1:]:
             previous = blocks[-1][-1]
-            silence_gap = float(word.start) - float(previous.end)
-            punctuation_break = any(previous.word.strip().endswith(mark) for mark in cls.STRONG_PUNCTUATION)
+            silence_gap = word.start - previous.end
+            punctuation_break = any(previous.text.strip().endswith(mark) for mark in cls.STRONG_PUNCTUATION)
             if silence_gap > max_pause or punctuation_break:
                 blocks.append([word])
             else:
@@ -110,8 +135,8 @@ class SemanticVideoEngine:
 
         raw_blocks = [
             {
-                "start": float(block[0].start),
-                "end": float(block[-1].end),
+                "start": block[0].start,
+                "end": block[-1].end,
                 "words": block,
             }
             for block in blocks
@@ -120,7 +145,7 @@ class SemanticVideoEngine:
         candidates = []
         for index, block in enumerate(raw_blocks):
             start = max(0.0, block["start"] - pre_pad)
-            end = min(audio_duration, block["end"] + post_pad)
+            end = min(duration, block["end"] + post_pad)
 
             if index > 0:
                 previous = raw_blocks[index - 1]
@@ -163,14 +188,14 @@ class SemanticVideoEngine:
                 interval_words = [
                     word
                     for word in words
-                    if interval_start - 0.005 <= (float(word.start) + float(word.end)) / 2 <= interval_end + 0.005
+                    if interval_start - 0.005 <= (word.start + word.end) / 2 <= interval_end + 0.005
                 ]
                 if interval_words and interval_end - interval_start >= min_clip_duration:
                     result.append(
                         {
                             "start": interval_start,
                             "end": interval_end,
-                            "text": " ".join(word.word.strip() for word in interval_words),
+                            "text": " ".join(word.text.strip() for word in interval_words),
                         }
                     )
 

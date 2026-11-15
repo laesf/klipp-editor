@@ -19,9 +19,11 @@ class FakeWhisperModel:
         ]
         self.on_segment = on_segment
         self.options = None
+        self.calls = 0
 
     def transcribe(self, audio, **options):
         self.options = options
+        self.calls += 1
 
         def segments():
             for words in self.segments:

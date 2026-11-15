@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Literal
 
@@ -17,7 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from faster_whisper import decode_audio
 from pydantic import BaseModel, Field
 
-from engine import SAMPLE_RATE, JobCancelled, SemanticVideoEngine
+from engine import SAMPLE_RATE, JobCancelled, SemanticVideoEngine, Transcript
 from media import MediaInfo, probe
 from nle_export import export_premiere_xml
 from subtitles import generate_srt
@@ -46,6 +47,12 @@ _state_lock = threading.Lock()
 _cancel_requested = threading.Event()
 _current_progress: float | None = 0.0
 _current_status = "Inizializzazione"
+
+# Transcripts of recently analysed files, so trying another editing style on
+# the same video does not run the model again. Only touched while a job holds
+# _job_lock.
+_TRANSCRIPT_CACHE_SIZE = 8
+_transcripts: OrderedDict[tuple, tuple[Transcript, float]] = OrderedDict()
 
 
 def _set_job_state(status: str, progress: float | None = None) -> None:
@@ -157,6 +164,33 @@ def _media_info(path: Path) -> MediaInfo:
     return info
 
 
+def _transcript_key(path: Path, req: AnalyzeRequest) -> tuple:
+    stat = path.stat()
+    return (str(path), stat.st_size, stat.st_mtime_ns, req.model_size, req.language)
+
+
+def _transcribe(path: Path, req: AnalyzeRequest) -> tuple[Transcript, float]:
+    key = _transcript_key(path, req)
+    if key in _transcripts:
+        _transcripts.move_to_end(key)
+        return _transcripts[key]
+
+    _set_job_state("Estrazione audio…", 0.05)
+    audio = decode_audio(str(path), sampling_rate=SAMPLE_RATE)
+    _raise_if_cancelled()
+    _set_indeterminate_state("Caricamento modello e trascrizione…")
+    transcript = SemanticVideoEngine.transcribe(
+        audio,
+        model_size=req.model_size,
+        language=_language_code(req.language),
+        should_cancel=_cancel_requested.is_set,
+    )
+    _transcripts[key] = (transcript, len(audio) / SAMPLE_RATE)
+    if len(_transcripts) > _TRANSCRIPT_CACHE_SIZE:
+        _transcripts.popitem(last=False)
+    return _transcripts[key]
+
+
 def _language_code(language: str) -> str:
     return {"Italiano": "it", "English": "en", "Auto-detect": "auto"}[language]
 
@@ -223,20 +257,14 @@ def analyze_video(req: AnalyzeRequest):
     try:
         video_path = _input_video(req.video_path)
         _media_info(video_path)
-
-        _set_job_state("Estrazione audio…", 0.05)
-        audio = decode_audio(str(video_path), sampling_rate=SAMPLE_RATE)
-        _raise_if_cancelled()
-        _set_indeterminate_state("Caricamento modello e trascrizione…")
-        raw_segments = SemanticVideoEngine.calculate_smart_cuts(
-            audio,
-            model_size=req.model_size,
-            language=_language_code(req.language),
+        transcript, duration = _transcribe(video_path, req)
+        raw_segments = SemanticVideoEngine.plan_cuts(
+            transcript,
+            duration,
             remove_fillers=req.remove_fillers,
             max_pause=req.max_pause,
             pre_pad=req.pre_pad,
             post_pad=req.post_pad,
-            should_cancel=_cancel_requested.is_set,
         )
 
         if not raw_segments:

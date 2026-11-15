@@ -1,31 +1,30 @@
 import pytest
 
-from engine import JobCancelled, SemanticVideoEngine
+from engine import JobCancelled, SemanticVideoEngine, Word
 
 
-def cut(audio, **options):
+def transcript_of(*segments):
+    return [[Word(f" {text}", start, end) for text, start, end in words] for words in segments]
+
+
+def cut(*segments, duration=10.0, **options):
     options = {"max_pause": 0.45, "pre_pad": 0.1, "post_pad": 0.2, **options}
-    return SemanticVideoEngine.calculate_smart_cuts(audio, **options)
+    return SemanticVideoEngine.plan_cuts(transcript_of(*segments), duration, **options)
 
 
-def test_splits_on_long_pauses_and_sentence_ends(transcript, silence):
-    transcript(
-        [
-            [("Ciao", 0.5, 0.8), ("a", 0.85, 0.95), ("tutti.", 1.0, 1.4)],
-            [("Oggi", 1.6, 1.9), ("parliamo", 1.95, 2.5)],
-            [("di", 4.0, 4.2), ("video", 4.25, 4.8)],
-        ]
+def test_splits_on_long_pauses_and_sentence_ends():
+    segments = cut(
+        [("Ciao", 0.5, 0.8), ("a", 0.85, 0.95), ("tutti.", 1.0, 1.4)],
+        [("Oggi", 1.6, 1.9), ("parliamo", 1.95, 2.5)],
+        [("di", 4.0, 4.2), ("video", 4.25, 4.8)],
+        remove_fillers=False,
     )
-
-    segments = cut(silence, remove_fillers=False)
 
     assert [segment["text"] for segment in segments] == ["Ciao a tutti.", "Oggi parliamo", "di video"]
 
 
-def test_padding_is_split_across_short_silences(transcript, silence):
-    transcript([[("Uno.", 1.0, 1.5), ("Due", 1.6, 2.0)]])
-
-    first, second = cut(silence, remove_fillers=False)
+def test_padding_is_split_across_short_silences():
+    first, second = cut([("Uno.", 1.0, 1.5), ("Due", 1.6, 2.0)], remove_fillers=False)
 
     assert first["start"] == pytest.approx(0.9)
     assert first["end"] == pytest.approx(1.55)
@@ -33,69 +32,75 @@ def test_padding_is_split_across_short_silences(transcript, silence):
     assert second["end"] == pytest.approx(2.2)
 
 
-def test_padding_stays_within_the_audio(transcript, silence):
-    transcript([[("Inizio", 0.02, 0.4)], [("fine", 9.7, 9.95)]])
-
-    first, last = cut(silence, remove_fillers=False)
+def test_padding_stays_within_the_audio():
+    first, last = cut([("Inizio", 0.02, 0.4)], [("fine", 9.7, 9.95)], remove_fillers=False)
 
     assert first["start"] == 0.0
     assert last["end"] == pytest.approx(10.0)
 
 
-def test_cuts_the_audio_around_hard_fillers(transcript, silence):
-    transcript([[("Allora", 1.0, 1.3), ("ehm", 1.35, 1.6), ("partiamo", 1.65, 2.1)]])
-
-    segments = cut(silence, remove_fillers=True)
+def test_cuts_the_audio_around_hard_fillers():
+    segments = cut([("Allora", 1.0, 1.3), ("ehm", 1.35, 1.6), ("partiamo", 1.65, 2.1)], remove_fillers=True)
 
     assert [segment["text"] for segment in segments] == ["Allora", "partiamo"]
     assert segments[0]["end"] == pytest.approx(1.34)
     assert segments[1]["start"] == pytest.approx(1.61)
 
 
-def test_soft_fillers_are_removed_only_at_segment_edges(transcript, silence):
-    transcript([[("Eh", 1.0, 1.2), ("dico", 1.25, 1.5), ("eh", 1.55, 1.7), ("sì", 1.75, 2.0)]])
-
-    segments = cut(silence, remove_fillers=True)
+def test_soft_fillers_are_removed_only_at_segment_edges():
+    segments = cut([("Eh", 1.0, 1.2), ("dico", 1.25, 1.5), ("eh", 1.55, 1.7), ("sì", 1.75, 2.0)], remove_fillers=True)
 
     assert " ".join(segment["text"] for segment in segments) == "dico eh sì"
 
 
-def test_keeps_fillers_when_removal_is_disabled(transcript, silence):
-    transcript([[("Allora", 1.0, 1.3), ("ehm", 1.35, 1.6), ("partiamo", 1.65, 2.1)]])
-
-    segments = cut(silence, remove_fillers=False)
+def test_keeps_fillers_when_removal_is_disabled():
+    segments = cut([("Allora", 1.0, 1.3), ("ehm", 1.35, 1.6), ("partiamo", 1.65, 2.1)], remove_fillers=False)
 
     assert [segment["text"] for segment in segments] == ["Allora ehm partiamo"]
 
 
-def test_returns_no_segments_without_speech(transcript, silence):
-    transcript([])
-    assert cut(silence, remove_fillers=True) == []
-
-    transcript([[("ehm", 1.0, 1.4)]])
-    assert cut(silence, remove_fillers=True) == []
+def test_returns_no_segments_without_speech():
+    assert cut(remove_fillers=True) == []
+    assert cut([], remove_fillers=True) == []
+    assert cut([("ehm", 1.0, 1.4)], remove_fillers=True) == []
 
 
-def test_segments_never_overlap(transcript, silence):
-    transcript([[("Prima.", 1.0, 1.5)], [("Seconda", 1.4, 2.0)]])
-
-    segments = cut(silence, remove_fillers=False)
+def test_segments_never_overlap():
+    segments = cut([("Prima.", 1.0, 1.5)], [("Seconda", 1.4, 2.0)], remove_fillers=False)
 
     for previous, current in zip(segments, segments[1:]):
         assert previous["end"] <= current["start"]
 
 
-def test_passes_language_to_whisper(transcript, silence):
+def test_the_same_transcript_can_be_cut_with_different_settings():
+    speech = [("Uno", 1.0, 1.3), ("due", 2.0, 2.3)]
+
+    assert len(cut(speech, max_pause=0.5, remove_fillers=False)) == 2
+    assert len(cut(speech, max_pause=1.0, remove_fillers=False)) == 1
+
+
+def test_transcribe_keeps_whisper_segments_and_clamps_timestamps(transcript, silence):
+    transcript([[("Ciao", -0.01, 0.4), ("a", 0.45, 0.5)], [("tutti", 1.0, 1.4)]])
+
+    result = SemanticVideoEngine.transcribe(silence)
+
+    assert result == [
+        [Word(" Ciao", 0.0, 0.4), Word(" a", 0.45, 0.5)],
+        [Word(" tutti", 1.0, 1.4)],
+    ]
+
+
+def test_transcribe_passes_language_to_whisper(transcript, silence):
     model = transcript([[("Hello", 1.0, 1.4)]])
 
-    cut(silence, remove_fillers=False, language="en")
+    SemanticVideoEngine.transcribe(silence, language="en")
     assert model.options["language"] == "en"
 
-    cut(silence, remove_fillers=False, language="auto")
+    SemanticVideoEngine.transcribe(silence, language="auto")
     assert model.options["language"] is None
 
 
-def test_stops_transcribing_when_cancelled(transcript, silence):
+def test_transcribe_stops_when_cancelled(transcript, silence):
     consumed = []
     transcript(
         [[("Uno", 1.0, 1.4)], [("Due", 2.0, 2.4)], [("Tre", 3.0, 3.4)]],
@@ -103,6 +108,6 @@ def test_stops_transcribing_when_cancelled(transcript, silence):
     )
 
     with pytest.raises(JobCancelled):
-        cut(silence, remove_fillers=False, should_cancel=lambda: len(consumed) >= 2)
+        SemanticVideoEngine.transcribe(silence, should_cancel=lambda: len(consumed) >= 2)
 
     assert len(consumed) == 2

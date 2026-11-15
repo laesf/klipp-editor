@@ -1,3 +1,4 @@
+import os
 import xml.etree.ElementTree as ET
 
 import av
@@ -13,8 +14,10 @@ TOKEN = "test-token"
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.setattr(server, "API_TOKEN", TOKEN)
+    server._transcripts.clear()
     with TestClient(server.app, headers={"Authorization": f"Bearer {TOKEN}"}) as client:
         yield client
+    server._transcripts.clear()
 
 
 @pytest.fixture
@@ -117,6 +120,31 @@ def test_analysis_returns_selectable_segments(client, transcript, sample_video):
         (2, "Oggi", True),
     ]
     assert_idle(client)
+
+
+def test_reanalysing_with_other_settings_reuses_the_transcript(client, transcript, sample_video):
+    model = transcript([[("Uno", 0.5, 1.0)], [("due", 1.8, 2.2)]])
+
+    tight = client.post("/analyze", json=analyze_request(sample_video, max_pause=0.5)).json()["segments"]
+    loose = client.post("/analyze", json=analyze_request(sample_video, max_pause=2.0)).json()["segments"]
+
+    assert model.calls == 1
+    assert [s["text"] for s in tight] == ["Uno", "due"]
+    assert [s["text"] for s in loose] == ["Uno due"]
+
+
+def test_another_model_or_a_changed_file_is_transcribed_again(client, transcript, video_factory):
+    video = video_factory(duration=2)
+    model = transcript([[("Uno", 0.5, 1.0)]])
+
+    client.post("/analyze", json=analyze_request(video))
+    client.post("/analyze", json=analyze_request(video, model_size="small"))
+    assert model.calls == 2
+
+    stat = video.stat()
+    os.utime(video, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    client.post("/analyze", json=analyze_request(video))
+    assert model.calls == 3
 
 
 def test_analysis_reports_videos_without_speech(client, transcript, sample_video):
