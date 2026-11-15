@@ -1,6 +1,7 @@
+import numpy as np
 import pytest
 
-from engine import JobCancelled, SemanticVideoEngine, Word
+from engine import LOUDNESS_FRAME, SAMPLE_RATE, JobCancelled, SemanticVideoEngine, Word, loudness_envelope
 
 
 def transcript_of(*segments):
@@ -91,6 +92,98 @@ def test_the_same_transcript_can_be_cut_with_different_settings():
 
     assert len(cut(speech, max_pause=0.5, remove_fillers=False)) == 2
     assert len(cut(speech, max_pause=1.0, remove_fillers=False)) == 1
+
+
+def envelope(duration, loud_spans):
+    """Loudness frames for silence with speech at the given (start, end) spans."""
+    frames = np.full(int(duration / LOUDNESS_FRAME), 0.001)
+    for start, end in loud_spans:
+        frames[int(start / LOUDNESS_FRAME) : int(end / LOUDNESS_FRAME)] = 0.3
+    return frames
+
+
+def test_measures_loudness_in_ten_millisecond_frames():
+    audio = np.zeros(SAMPLE_RATE, dtype=np.float32)
+    audio[SAMPLE_RATE // 2 :] = 0.5
+
+    loudness = loudness_envelope(audio)
+
+    assert len(loudness) == 100
+    assert loudness[:50].max() == 0
+    assert loudness[50:] == pytest.approx(0.5)
+
+
+def test_moves_filler_cuts_off_speech():
+    # Whisper placed "ehm" at 1.35-1.60, but it really ends at 1.66 and the
+    # next word starts at 1.72.
+    speech = [("Allora", 1.0, 1.3), ("ehm", 1.35, 1.6), ("partiamo", 1.65, 2.1)]
+    loudness = envelope(10, [(1.0, 1.3), (1.35, 1.66), (1.72, 2.1)])
+
+    plain = cut(speech, remove_fillers=True)
+    snapped = cut(speech, remove_fillers=True, loudness=loudness)
+
+    assert loudness[int(plain[1]["start"] / LOUDNESS_FRAME)] > 0.1
+    assert 1.66 <= snapped[1]["start"] < 1.72
+    assert [segment["text"] for segment in snapped] == ["Allora", "partiamo"]
+
+
+def test_measures_padding_from_the_speech_actually_heard():
+    # Whisper puts "Oggi" 0.6 s before it is spoken, as it often does after a pause.
+    speech = [("Ciao.", 0.5, 0.9)], [("Oggi", 1.85, 2.6)]
+    loudness = envelope(10, [(0.5, 0.9), (2.45, 2.6)])
+
+    first, second = cut(*speech, remove_fillers=False, loudness=loudness)
+
+    assert second["start"] == pytest.approx(2.45 - 0.1)
+    assert second["end"] == pytest.approx(2.6 + 0.2)
+    assert first["start"] == pytest.approx(0.5 - 0.1)
+
+
+def test_padding_is_never_extended_beyond_the_transcript():
+    speech = [("Uno", 1.0, 1.3)]
+    loudness = envelope(10, [(0.7, 1.6)])
+
+    plain = cut(speech, remove_fillers=False)
+    fitted = cut(speech, remove_fillers=False, loudness=loudness)
+
+    assert fitted[0]["start"] >= plain[0]["start"]
+    assert fitted[0]["end"] <= plain[0]["end"]
+
+
+def test_leaves_recordings_without_silence_alone():
+    speech = [("Ciao.", 0.5, 0.9)], [("Oggi", 1.85, 2.6)]
+    music_bed = np.full(1000, 0.2)
+    music_bed[int(2.45 / LOUDNESS_FRAME) : int(2.6 / LOUDNESS_FRAME)] = 0.3
+
+    assert cut(*speech, remove_fillers=False, loudness=music_bed) == cut(*speech, remove_fillers=False)
+
+
+def test_finds_quiet_speakers():
+    speech = [("piano", 1.0, 1.8)]
+    loudness = envelope(10, [(1.4, 1.8)]) * 0.01
+
+    (segment,) = cut(speech, remove_fillers=False, loudness=loudness)
+
+    assert segment["start"] == pytest.approx(1.4 - 0.1)
+
+
+def test_keeps_boundaries_that_are_already_silent():
+    speech = [("Uno", 1.0, 1.3)], [("due", 3.0, 3.3)]
+    loudness = envelope(10, [(1.0, 1.3), (3.0, 3.3)])
+
+    assert cut(*speech, remove_fillers=False, loudness=loudness) == cut(*speech, remove_fillers=False)
+
+
+def test_snapping_never_overlaps_neighbouring_segments():
+    speech = [("Uno.", 1.0, 1.5), ("Due", 1.6, 2.0)]
+    loudness = envelope(10, [(0.8, 1.58), (1.52, 2.3)])
+
+    segments = cut(speech, remove_fillers=False, loudness=loudness)
+
+    for previous, current in zip(segments, segments[1:]):
+        assert previous["end"] <= current["start"]
+    for segment in segments:
+        assert segment["end"] - segment["start"] >= 0.05
 
 
 def test_transcribe_keeps_whisper_segments_and_clamps_timestamps(transcript, silence):

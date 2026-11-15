@@ -16,9 +16,10 @@ import av
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from faster_whisper import decode_audio
+import numpy as np
 from pydantic import BaseModel, Field
 
-from engine import SAMPLE_RATE, JobCancelled, SemanticVideoEngine, Transcript
+from engine import SAMPLE_RATE, JobCancelled, SemanticVideoEngine, Transcript, loudness_envelope
 from media import MediaInfo, probe
 from nle_export import export_premiere_xml
 from subtitles import generate_srt
@@ -52,7 +53,7 @@ _current_status = "Inizializzazione"
 # the same video does not run the model again. Only touched while a job holds
 # _job_lock.
 _TRANSCRIPT_CACHE_SIZE = 8
-_transcripts: OrderedDict[tuple, tuple[Transcript, float]] = OrderedDict()
+_transcripts: OrderedDict[tuple, tuple[Transcript, float, np.ndarray]] = OrderedDict()
 
 
 def _set_job_state(status: str, progress: float | None = None) -> None:
@@ -169,7 +170,7 @@ def _transcript_key(path: Path, req: AnalyzeRequest) -> tuple:
     return (str(path), stat.st_size, stat.st_mtime_ns, req.model_size, req.language)
 
 
-def _transcribe(path: Path, req: AnalyzeRequest) -> tuple[Transcript, float]:
+def _transcribe(path: Path, req: AnalyzeRequest) -> tuple[Transcript, float, np.ndarray]:
     key = _transcript_key(path, req)
     if key in _transcripts:
         _transcripts.move_to_end(key)
@@ -185,7 +186,7 @@ def _transcribe(path: Path, req: AnalyzeRequest) -> tuple[Transcript, float]:
         language=_language_code(req.language),
         should_cancel=_cancel_requested.is_set,
     )
-    _transcripts[key] = (transcript, len(audio) / SAMPLE_RATE)
+    _transcripts[key] = (transcript, len(audio) / SAMPLE_RATE, loudness_envelope(audio))
     if len(_transcripts) > _TRANSCRIPT_CACHE_SIZE:
         _transcripts.popitem(last=False)
     return _transcripts[key]
@@ -257,7 +258,7 @@ def analyze_video(req: AnalyzeRequest):
     try:
         video_path = _input_video(req.video_path)
         _media_info(video_path)
-        transcript, duration = _transcribe(video_path, req)
+        transcript, duration, loudness = _transcribe(video_path, req)
         raw_segments = SemanticVideoEngine.plan_cuts(
             transcript,
             duration,
@@ -265,6 +266,7 @@ def analyze_video(req: AnalyzeRequest):
             max_pause=req.max_pause,
             pre_pad=req.pre_pad,
             post_pad=req.post_pad,
+            loudness=loudness,
         )
 
         if not raw_segments:

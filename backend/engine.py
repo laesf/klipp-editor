@@ -11,6 +11,7 @@ from faster_whisper import WhisperModel
 import numpy as np
 
 SAMPLE_RATE = 16000
+LOUDNESS_FRAME = 0.01
 
 
 class JobCancelled(Exception):
@@ -24,6 +25,13 @@ class Word:
     end: float
 
 
+def loudness_envelope(audio: np.ndarray) -> np.ndarray:
+    """RMS level of each 10 ms frame of 16 kHz audio."""
+    frame = int(SAMPLE_RATE * LOUDNESS_FRAME)
+    usable = len(audio) // frame * frame
+    return np.sqrt(np.mean(np.square(audio[:usable].reshape(-1, frame)), axis=1))
+
+
 # Words grouped by the speech segments Whisper returned. The grouping matters:
 # soft fillers are only treated as fillers at the edge of a segment.
 Transcript = list[list[Word]]
@@ -35,6 +43,17 @@ class SemanticVideoEngine:
     # fillers are compared after collapsing repeated letters.
     HARD_FILLERS = {"ehm", "em", "uhm", "um", "uh", "mh", "m", "hm"}
     SOFT_FILLERS = {"eh", "ah", "beh"}
+    # Word timestamps are often 50-100 ms off, which matters most for cuts
+    # around fillers inside a sentence. Boundaries move to the quietest point
+    # this close to where the timestamps put them.
+    SNAP_WINDOW = 0.08
+    # Whisper often starts the first word after a pause too early, sometimes
+    # by more than half a second, so padding is measured from the audio: a
+    # frame is speech when it is 12 dB above the noise floor, or within 20 dB
+    # of the loudest frame for quiet speakers.
+    SPEECH_ABOVE_FLOOR = 10 ** (12 / 20)
+    SPEECH_BELOW_PEAK = 10 ** (-20 / 20)
+    MIN_SPEECH_LEVEL = 10 ** (-60 / 20)
 
     _loaded_model = None
     _loaded_model_size: str | None = None
@@ -101,11 +120,14 @@ class SemanticVideoEngine:
         pre_pad: float = 0.10,
         post_pad: float = 0.20,
         min_clip_duration: float = 0.05,
+        loudness: np.ndarray | None = None,
     ) -> list[dict[str, Any]]:
         """Choose the parts of the source to keep.
 
         Pure and fast, so the same transcript can be re-edited with different
-        settings without running the model again.
+        settings without running the model again. With the ``loudness_envelope``
+        of the audio, padding is measured from the speech actually heard and
+        cut points are moved off speech onto nearby silence.
         """
         retained_words = []
         removed_fillers = []
@@ -213,4 +235,48 @@ class SemanticVideoEngine:
                 boundary = (current["start"] + previous["end"]) / 2
                 previous["end"] = boundary
                 current["start"] = boundary
-        return [segment for segment in result if segment["end"] > segment["start"]]
+        result = [segment for segment in result if segment["end"] > segment["start"]]
+        if loudness is not None and len(loudness):
+            cls._fit_to_speech(result, loudness, pre_pad, post_pad, min_clip_duration)
+            cls._snap_to_silence(result, loudness, duration, min_clip_duration)
+        return result
+
+    @classmethod
+    def _fit_to_speech(
+        cls, segments: list[dict[str, Any]], loudness: np.ndarray, pre_pad: float, post_pad: float, min_clip_duration: float
+    ) -> None:
+        threshold = max(float(np.percentile(loudness, 10)) * cls.SPEECH_ABOVE_FLOOR, cls.MIN_SPEECH_LEVEL)
+        for segment in segments:
+            first = int(segment["start"] / LOUDNESS_FRAME)
+            frames = loudness[first : int(segment["end"] / LOUDNESS_FRAME)]
+            if not len(frames):
+                continue
+            speech = np.flatnonzero(frames >= min(threshold, frames.max() * cls.SPEECH_BELOW_PEAK))
+            onset = (first + speech[0]) * LOUDNESS_FRAME
+            offset = (first + speech[-1] + 1) * LOUDNESS_FRAME
+            start = max(segment["start"], onset - pre_pad)
+            end = min(segment["end"], offset + post_pad)
+            if end - start >= min_clip_duration:
+                segment["start"], segment["end"] = start, end
+
+    @classmethod
+    def _snap_to_silence(
+        cls, segments: list[dict[str, Any]], loudness: np.ndarray, duration: float, min_clip_duration: float
+    ) -> None:
+        def quietest(time: float, lower: float, upper: float) -> float:
+            current = int(time / LOUDNESS_FRAME)
+            first = max(0, int(max(lower, time - cls.SNAP_WINDOW) / LOUDNESS_FRAME))
+            last = min(len(loudness) - 1, int(min(upper, time + cls.SNAP_WINDOW) / LOUDNESS_FRAME))
+            if last <= first or not 0 <= current < len(loudness):
+                return time
+            best = first + int(np.argmin(loudness[first : last + 1]))
+            # Leave boundaries that already sit in silence where the padding put them.
+            if loudness[best] >= 0.5 * loudness[current]:
+                return time
+            return min(upper, max(lower, (best + 0.5) * LOUDNESS_FRAME))
+
+        for index, segment in enumerate(segments):
+            lower = segments[index - 1]["end"] if index else 0.0
+            segment["start"] = quietest(segment["start"], lower, segment["end"] - min_clip_duration)
+            upper = segments[index + 1]["start"] if index + 1 < len(segments) else duration
+            segment["end"] = quietest(segment["end"], segment["start"] + min_clip_duration, upper)
