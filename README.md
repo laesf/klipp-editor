@@ -13,7 +13,7 @@ Install the backend dependencies in a virtual environment at the repository root
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r backend/requirements.txt
+python -m pip install -r backend/requirements-dev.txt
 ```
 
 On Windows PowerShell:
@@ -21,7 +21,7 @@ On Windows PowerShell:
 ```powershell
 py -3.11 -m venv .venv
 .venv\Scripts\Activate.ps1
-python -m pip install -r backend/requirements.txt
+python -m pip install -r backend/requirements-dev.txt
 ```
 
 In development on macOS the Rust host runs the API with `.venv/bin/python`; on Windows it uses the `python` on `PATH`, so start the app from the activated environment.
