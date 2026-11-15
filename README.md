@@ -26,6 +26,12 @@ python -m pip install -r backend/requirements.txt
 
 In development on macOS the Rust host runs the API with `.venv/bin/python`; on Windows it uses the `python` on `PATH`, so start the app from the activated environment.
 
+Tauri checks that the bundled sidecar exists even in development, so build it once for your platform (see the target triples below), for example on Apple Silicon:
+
+```sh
+python backend/build_sidecar.py --target aarch64-apple-darwin
+```
+
 Then start the desktop app:
 
 ```sh
