@@ -619,8 +619,14 @@ def _exit_when_stdin_closes() -> None:
 
 
 if __name__ == "__main__":
+    import multiprocessing
+
     import uvicorn
 
+    # In the frozen sidecar, helper processes started by multiprocessing (such
+    # as its resource tracker) re-run this executable; without this call each
+    # one would start a second server.
+    multiprocessing.freeze_support()
     if os.environ.get("KLIPP_EXIT_ON_STDIN_EOF") == "1":
         threading.Thread(target=_exit_when_stdin_closes, daemon=True).start()
     port = int(os.environ.get("KLIPP_PORT", "8000"))
