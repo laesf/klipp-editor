@@ -6,6 +6,7 @@ import imageio_ffmpeg
 import pytest
 from fastapi.testclient import TestClient
 
+import models
 import server
 
 TOKEN = "test-token"
@@ -145,6 +146,42 @@ def test_another_model_or_a_changed_file_is_transcribed_again(client, transcript
     os.utime(video, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
     client.post("/analyze", json=analyze_request(video))
     assert model.calls == 3
+
+
+def test_analysis_reports_the_model_download(client, transcript, monkeypatch, sample_video):
+    transcript([[("Uno", 0.5, 1.0)]])
+    states = []
+    set_job_state = server._set_job_state
+
+    def download(name, on_progress, **options):
+        on_progress(0.5)
+        return models.model_dir(name)
+
+    def record(status, progress=None):
+        states.append((status, progress))
+        set_job_state(status, progress)
+
+    monkeypatch.setattr(models, "is_installed", lambda name: False)
+    monkeypatch.setattr(models, "ensure_model", download)
+    monkeypatch.setattr(server, "_set_job_state", record)
+
+    assert client.post("/analyze", json=analyze_request(sample_video)).status_code == 200
+    assert ("Download del modello vocale: 0 di 148 MB…", 0.0) in states
+    assert ("Download del modello vocale: 74 di 148 MB…", 0.5) in states
+
+
+def test_analysis_explains_why_a_model_cannot_be_downloaded(client, monkeypatch, sample_video):
+    def offline(name, **options):
+        raise models.ModelUnavailable("Serve una connessione a internet.")
+
+    monkeypatch.setattr(models, "is_installed", lambda name: False)
+    monkeypatch.setattr(models, "ensure_model", offline)
+
+    response = client.post("/analyze", json=analyze_request(sample_video))
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Serve una connessione a internet."
+    assert_idle(client)
 
 
 def test_analysis_reports_videos_without_speech(client, transcript, sample_video):

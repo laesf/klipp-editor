@@ -111,10 +111,12 @@ pub fn run() {
             let port = listener.local_addr()?.port();
             drop(listener);
             let token = Uuid::new_v4().to_string();
+            let model_dir = app.path().app_local_data_dir()?.join("models");
 
             let (mut events, child) = backend_command(app.handle())?
                 .env("KLIPP_PORT", port.to_string())
                 .env("KLIPP_API_TOKEN", token.clone())
+                .env("KLIPP_MODEL_DIR", model_dir)
                 // Lets the backend exit on its own if this process dies.
                 .env("KLIPP_EXIT_ON_STDIN_EOF", "1")
                 .spawn()?;
