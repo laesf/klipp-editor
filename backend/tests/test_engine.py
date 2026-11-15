@@ -47,6 +47,20 @@ def test_cuts_the_audio_around_hard_fillers():
     assert segments[1]["start"] == pytest.approx(1.61)
 
 
+@pytest.mark.parametrize("spelling", ["ehm", "Ehmm,", "M,", "mm", "mmm...", "em", "uhm", "Um", "hmm", "uh"])
+def test_recognises_the_ways_whisper_spells_hesitations(spelling):
+    segments = cut([("Allora", 1.0, 1.3), (spelling, 1.35, 1.6), ("partiamo", 1.65, 2.1)], remove_fillers=True)
+
+    assert [segment["text"] for segment in segments] == ["Allora", "partiamo"]
+
+
+@pytest.mark.parametrize("word", ["Emma", "mamma", "am", "hum", "ehi", "mi"])
+def test_does_not_mistake_words_for_hesitations(word):
+    segments = cut([("Allora", 1.0, 1.3), (word, 1.35, 1.6), ("partiamo", 1.65, 2.1)], remove_fillers=True)
+
+    assert [segment["text"] for segment in segments] == [f"Allora {word} partiamo"]
+
+
 def test_soft_fillers_are_removed_only_at_segment_edges():
     segments = cut([("Eh", 1.0, 1.2), ("dico", 1.25, 1.5), ("eh", 1.55, 1.7), ("sì", 1.75, 2.0)], remove_fillers=True)
 

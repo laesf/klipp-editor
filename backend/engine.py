@@ -1,6 +1,7 @@
 """Speech-aware segment detection for Klipp."""
 
 import gc
+import re
 from bisect import bisect_left
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -30,7 +31,9 @@ Transcript = list[list[Word]]
 
 class SemanticVideoEngine:
     STRONG_PUNCTUATION = {".", "?", "!"}
-    HARD_FILLERS = {"ehm", "uhm", "mh", "mmm", "uh"}
+    # Whisper spells hesitations inconsistently ("M", "mm", "em", "ehmm"), so
+    # fillers are compared after collapsing repeated letters.
+    HARD_FILLERS = {"ehm", "em", "uhm", "um", "uh", "mh", "m", "hm"}
     SOFT_FILLERS = {"eh", "ah", "beh"}
 
     _loaded_model = None
@@ -53,7 +56,8 @@ class SemanticVideoEngine:
 
     @staticmethod
     def _clean_filler(word_str: str) -> str:
-        return "".join(char for char in word_str.lower() if char.isalpha())
+        letters = "".join(char for char in word_str.lower() if char.isalpha())
+        return re.sub(r"(.)\1+", r"\1", letters)
 
     @classmethod
     def transcribe(
