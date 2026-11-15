@@ -309,7 +309,53 @@ def _ffmpeg_filter_number(value: float) -> str:
     return f"{float(value):.6f}"
 
 
-def _run_ffmpeg_render(
+# Every decoded frame passes through each trim branch of a filter graph, so one
+# graph over the whole timeline slows down with the number of cuts: an hour
+# long source with 400 cuts rendered slower than real time. The timeline is
+# rendered in chunks that each seek to their part of the source instead, and
+# the chunks are joined without encoding the video again.
+_SEGMENTS_PER_CHUNK = 16
+
+
+def _run_ffmpeg(command: list[str], output_path: Path, duration: float, on_progress) -> None:
+    """Run FFmpeg, reporting progress as a fraction of ``duration`` seconds of output."""
+    command = [*command, "-stats_period", "0.5", "-progress", "pipe:1", "-nostats", str(output_path)]
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as error_log:
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=error_log,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+        try:
+            assert process.stdout is not None
+            for line in process.stdout:
+                if _cancel_requested.is_set():
+                    raise JobCancelled
+                key, separator, value = line.strip().partition("=")
+                if separator and key == "out_time_ms":
+                    try:
+                        on_progress(int(value) / (duration * 1_000_000))
+                    except (ValueError, ZeroDivisionError):
+                        pass
+                elif separator and key == "progress" and value == "end":
+                    on_progress(1.0)
+            return_code = process.wait()
+        except BaseException:
+            process.kill()
+            process.wait()
+            raise
+
+        if return_code:
+            error_log.seek(0)
+            error = error_log.read()[-4000:].strip()
+            raise RuntimeError(error or f"FFmpeg si è chiuso con codice {return_code}.")
+
+
+def _render_chunk(
     ffmpeg_exe: str,
     source_path: Path,
     output_path: Path,
@@ -318,16 +364,18 @@ def _run_ffmpeg_render(
     width: int,
     height: int,
     fps: float,
-    output_duration: float,
     encoder: dict,
     threads: int,
     on_progress,
 ) -> None:
+    """Render consecutive segments to a QuickTime file with uncompressed audio."""
+    window_start = segments[0]["master_start"]
+    window_end = segments[-1]["master_end"]
     filters = []
     concat_inputs = []
     for index, segment in enumerate(segments):
-        start = _ffmpeg_filter_number(segment["master_start"])
-        end = _ffmpeg_filter_number(segment["master_end"])
+        start = _ffmpeg_filter_number(segment["master_start"] - window_start)
+        end = _ffmpeg_filter_number(segment["master_end"] - window_start)
         duration = max(0.01, segment["master_end"] - segment["master_start"])
         video_filter = (
             f"[0:v:0]trim=start={start}:end={end},setpts=PTS-STARTPTS,"
@@ -368,6 +416,10 @@ def _run_ffmpeg_render(
             "-loglevel",
             "error",
             "-y",
+            "-ss",
+            _ffmpeg_filter_number(window_start),
+            "-t",
+            _ffmpeg_filter_number(window_end - window_start),
             "-i",
             str(source_path),
             "-filter_complex_threads",
@@ -386,64 +438,81 @@ def _run_ffmpeg_render(
         if encoder.get("bitrate"):
             command.extend(["-b:v", encoder["bitrate"]])
         command.extend(encoder.get("ffmpeg_params", []))
-        command.extend(
-            [
-                "-c:a",
-                "aac",
-                "-b:a",
-                "192k",
-                "-r",
-                str(fps),
-                "-fps_mode",
-                "cfr",
-                "-threads",
-                str(threads),
-                "-stats_period",
-                "0.5",
-                "-progress",
-                "pipe:1",
-                "-nostats",
-                str(output_path),
-            ]
-        )
-
-        with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as error_log:
-            process = subprocess.Popen(
-                command,
-                stdout=subprocess.PIPE,
-                stderr=error_log,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-            )
-            try:
-                assert process.stdout is not None
-                for line in process.stdout:
-                    if _cancel_requested.is_set():
-                        raise JobCancelled
-                    key, separator, value = line.strip().partition("=")
-                    if separator and key == "out_time_ms":
-                        try:
-                            fraction = int(value) / (output_duration * 1_000_000)
-                            on_progress(fraction)
-                        except (ValueError, ZeroDivisionError):
-                            pass
-                    elif separator and key == "progress" and value == "end":
-                        on_progress(1.0)
-                return_code = process.wait()
-            except BaseException:
-                process.kill()
-                process.wait()
-                raise
-
-            if return_code:
-                error_log.seek(0)
-                error = error_log.read()[-4000:].strip()
-                raise RuntimeError(error or f"FFmpeg si è chiuso con codice {return_code}.")
+        command.extend(["-c:a", "pcm_s16le", "-r", str(fps), "-fps_mode", "cfr", "-threads", str(threads)])
+        chunk_duration = sum(segment["master_end"] - segment["master_start"] for segment in segments)
+        _run_ffmpeg(command, output_path, chunk_duration, on_progress)
     finally:
         if filter_path is not None:
             filter_path.unlink(missing_ok=True)
+
+
+def _run_ffmpeg_render(
+    ffmpeg_exe: str,
+    source_path: Path,
+    output_path: Path,
+    segments: list[dict],
+    *,
+    width: int,
+    height: int,
+    fps: float,
+    output_duration: float,
+    encoder: dict,
+    threads: int,
+    on_progress,
+) -> None:
+    chunks = [segments[i : i + _SEGMENTS_PER_CHUNK] for i in range(0, len(segments), _SEGMENTS_PER_CHUNK)]
+    with tempfile.TemporaryDirectory(prefix=".klipp-render-", dir=output_path.parent) as temp_dir:
+        parts = []
+        rendered = 0.0
+        for index, chunk in enumerate(chunks):
+            part = Path(temp_dir) / f"part-{index:04d}.mov"
+            chunk_duration = sum(segment["master_end"] - segment["master_start"] for segment in chunk)
+            _render_chunk(
+                ffmpeg_exe,
+                source_path,
+                part,
+                chunk,
+                width=width,
+                height=height,
+                fps=fps,
+                encoder=encoder,
+                threads=threads,
+                on_progress=lambda fraction, done=rendered, length=chunk_duration: on_progress(
+                    0.97 * (done + fraction * length) / output_duration
+                ),
+            )
+            parts.append(part)
+            rendered += chunk_duration
+
+        playlist = Path(temp_dir) / "parts.txt"
+        playlist.write_text(
+            "".join("file '{}'\n".format(part.as_posix().replace("'", "'\\''")) for part in parts),
+            encoding="utf-8",
+        )
+        # The audio is encoded once over the joined timeline, so AAC priming
+        # samples never add gaps between chunks.
+        command = [
+            ffmpeg_exe,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(playlist),
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
+        ]
+        _run_ffmpeg(command, output_path, output_duration, lambda fraction: on_progress(0.97 + 0.03 * fraction))
 
 
 def _render_with_fallback(

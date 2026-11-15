@@ -206,6 +206,23 @@ def test_exports_the_selected_segments_with_subtitles_and_xml(client, sample_vid
     assert_idle(client)
 
 
+def test_long_timelines_are_rendered_in_chunks_and_joined_seamlessly(client, monkeypatch, sample_video, tmp_path):
+    monkeypatch.setattr(server, "_SEGMENTS_PER_CHUNK", 2)
+    output = tmp_path / "out.mp4"
+    cuts = [(0.2, 0.9), (1.1, 1.7), (2.0, 2.4), (2.9, 3.8), (4.4, 5.6)]
+
+    response = client.post("/export", json=export_request(sample_video, output, cuts))
+
+    assert response.status_code == 200, response.text
+    expected = sum(end - start for start, end in cuts)
+    with av.open(str(output)) as container:
+        video, audio = container.streams.video[0], container.streams.audio[0]
+        frames = sum(1 for _ in container.decode(video))
+        assert frames == pytest.approx(expected * 30, abs=1)
+        assert float(audio.duration * audio.time_base) == pytest.approx(expected, abs=0.05)
+    assert [path.name for path in tmp_path.iterdir()] == ["out.mp4"]
+
+
 def test_exports_rotated_phone_footage_upright(client, video_factory, tmp_path):
     source = video_factory("portrait.mp4", duration=3, rotation=90)
     output = tmp_path / "out.mp4"
