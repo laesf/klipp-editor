@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from engine import SAMPLE_RATE, JobCancelled, SemanticVideoEngine, Transcript, loudness_envelope
 from media import MediaInfo, probe
+import models
 from nle_export import export_premiere_xml
 from subtitles import generate_srt
 
@@ -176,13 +177,21 @@ def _transcribe(path: Path, req: AnalyzeRequest) -> tuple[Transcript, float, np.
         _transcripts.move_to_end(key)
         return _transcripts[key]
 
+    model_size = models.MODELS[req.model_size].size / 1e6
+
+    def report_download(fraction: float) -> None:
+        _set_job_state(f"Download del modello vocale: {fraction * model_size:.0f} di {model_size:.0f} MB…", fraction)
+
+    if not models.is_installed(req.model_size):
+        report_download(0.0)
+    model_dir = models.ensure_model(req.model_size, should_cancel=_cancel_requested.is_set, on_progress=report_download)
     _set_job_state("Estrazione audio…", 0.05)
     audio = decode_audio(str(path), sampling_rate=SAMPLE_RATE)
     _raise_if_cancelled()
     _set_indeterminate_state("Caricamento del modello vocale…")
     transcript = SemanticVideoEngine.transcribe(
         audio,
-        model_size=req.model_size,
+        str(model_dir),
         language=_language_code(req.language),
         should_cancel=_cancel_requested.is_set,
         on_progress=lambda fraction: _set_job_state("Trascrizione…", 0.1 + 0.85 * fraction),
@@ -286,6 +295,8 @@ def analyze_video(req: AnalyzeRequest):
         raise
     except JobCancelled:
         raise _cancelled_response() from None
+    except models.ModelUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Errore durante l'analisi: {exc}") from exc
     finally:

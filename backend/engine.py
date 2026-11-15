@@ -56,21 +56,21 @@ class SemanticVideoEngine:
     MIN_SPEECH_LEVEL = 10 ** (-60 / 20)
 
     _loaded_model = None
-    _loaded_model_size: str | None = None
+    _loaded_model_dir: str | None = None
 
     @classmethod
-    def _get_or_load_model(cls, model_size: str):
-        if cls._loaded_model is not None and cls._loaded_model_size == model_size:
+    def _get_or_load_model(cls, model_dir: str):
+        if cls._loaded_model is not None and cls._loaded_model_dir == model_dir:
             return cls._loaded_model
         if cls._loaded_model is not None:
             del cls._loaded_model
             cls._loaded_model = None
-            cls._loaded_model_size = None
+            cls._loaded_model_dir = None
             gc.collect()
         # CUDA libraries are not bundled with the app, so "auto" would pick a
         # GPU on NVIDIA machines and then fail to load cuBLAS/cuDNN.
-        cls._loaded_model = WhisperModel(model_size, device="cpu", compute_type="auto")
-        cls._loaded_model_size = model_size
+        cls._loaded_model = WhisperModel(model_dir, device="cpu", compute_type="auto")
+        cls._loaded_model_dir = model_dir
         return cls._loaded_model
 
     @staticmethod
@@ -82,13 +82,13 @@ class SemanticVideoEngine:
     def transcribe(
         cls,
         audio: np.ndarray,
-        model_size: str = "base",
+        model_dir: str,
         language: str = "it",
         should_cancel: Callable[[], bool] | None = None,
         on_progress: Callable[[float], None] | None = None,
     ) -> Transcript:
         """Transcribe 16 kHz mono audio, reporting the fraction of it processed."""
-        model = cls._get_or_load_model(model_size)
+        model = cls._get_or_load_model(model_dir)
         raw_segments, _ = model.transcribe(
             audio,
             beam_size=5,

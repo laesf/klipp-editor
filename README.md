@@ -2,7 +2,7 @@
 
 Klipp is a desktop video editor for Windows and macOS. Choose a Natural or Dynamic editing style, or customize the editing controls, then Klipp transcribes the speech locally and automatically exports a finished MP4. You can optionally review the proposed cuts first, create SRT subtitles, or export a Premiere Pro compatible XML sequence. Its automatic edits are based on speech, pauses, and filler words; it does not yet select scenes or shots by visual content.
 
-Video and audio are processed on the user's computer. The selected Whisper model is downloaded from Hugging Face the first time it is needed and remains in the local model cache. The first analysis therefore needs an internet connection; later analyses can use the cached model offline.
+Video and audio are processed on the user's computer. The selected Whisper model is downloaded from Hugging Face the first time it is needed, at a pinned revision, and checked against known SHA-256 digests before use. Models are stored in a `models` folder in the app data folder (`~/Library/Application Support/com.klipp.app` on macOS, `%LOCALAPPDATA%\com.klipp.app` on Windows), or in `KLIPP_MODEL_DIR` when the backend runs on its own. The first analysis with each model therefore needs an internet connection; an interrupted download resumes where it stopped, and installed models work offline.
 
 ## Development
 

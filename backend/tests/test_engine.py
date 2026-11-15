@@ -189,7 +189,7 @@ def test_snapping_never_overlaps_neighbouring_segments():
 def test_transcribe_keeps_whisper_segments_and_clamps_timestamps(transcript, silence):
     transcript([[("Ciao", -0.01, 0.4), ("a", 0.45, 0.5)], [("tutti", 1.0, 1.4)]])
 
-    result = SemanticVideoEngine.transcribe(silence)
+    result = SemanticVideoEngine.transcribe(silence, "model", "model")
 
     assert result == [
         [Word(" Ciao", 0.0, 0.4), Word(" a", 0.45, 0.5)],
@@ -200,10 +200,10 @@ def test_transcribe_keeps_whisper_segments_and_clamps_timestamps(transcript, sil
 def test_transcribe_passes_language_to_whisper(transcript, silence):
     model = transcript([[("Hello", 1.0, 1.4)]])
 
-    SemanticVideoEngine.transcribe(silence, language="en")
+    SemanticVideoEngine.transcribe(silence, "model", language="en")
     assert model.options["language"] == "en"
 
-    SemanticVideoEngine.transcribe(silence, language="auto")
+    SemanticVideoEngine.transcribe(silence, "model", language="auto")
     assert model.options["language"] is None
 
 
@@ -211,7 +211,7 @@ def test_transcribe_reports_progress_through_the_audio(transcript, silence):
     transcript([[("Uno", 1.0, 2.5)], [("Due", 4.0, 5.0)], [("Tre", 9.0, 10.0)]])
     progress = []
 
-    SemanticVideoEngine.transcribe(silence, on_progress=progress.append)
+    SemanticVideoEngine.transcribe(silence, "model", on_progress=progress.append)
 
     assert progress == [pytest.approx(0.25), pytest.approx(0.5), pytest.approx(1.0)]
 
@@ -224,6 +224,6 @@ def test_transcribe_stops_when_cancelled(transcript, silence):
     )
 
     with pytest.raises(JobCancelled):
-        SemanticVideoEngine.transcribe(silence, should_cancel=lambda: len(consumed) >= 2)
+        SemanticVideoEngine.transcribe(silence, "model", should_cancel=lambda: len(consumed) >= 2)
 
     assert len(consumed) == 2
