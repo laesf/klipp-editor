@@ -1,15 +1,18 @@
 """Generate a Final Cut Pro 7 XML (XMEML v5) sequence importable by Premiere Pro."""
 
+from fractions import Fraction
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
+from timeline import Clip
 
-def _rate(fps: float) -> tuple[int, bool]:
-    fps = float(fps)
+
+def _rate(rate: Fraction) -> tuple[int, bool]:
+    fps = float(rate)
     for timebase in (24, 30, 48, 60, 120):
         if abs(fps - timebase * 1000 / 1001) < 0.02:
             return timebase, True
-    return max(1, int(round(float(fps)))), False
+    return max(1, round(fps)), False
 
 
 def _append(parent: ET.Element, name: str, value: object) -> ET.Element:
@@ -27,39 +30,27 @@ def _append_rate(parent: ET.Element, timebase: int, ntsc: bool) -> None:
 def export_premiere_xml(
     project_name: str,
     master_file: str,
-    fps: float,
-    segments: list[dict],
+    rate: Fraction,
+    clips: list[Clip],
     output_path: str,
     *,
-    width: int = 1920,
-    height: int = 1080,
-    duration: float | None = None,
-    has_audio: bool = True,
+    width: int,
+    height: int,
+    frame_count: int,
+    channels: int,
+    sample_rate: int,
 ) -> None:
-    """Write a relinkable, frame-accurate XML timeline referencing the source file."""
-    if not segments:
+    """Write a relinkable XML timeline of the clips, referencing the whole source file."""
+    if not clips:
         raise ValueError("La timeline Premiere deve contenere almeno un segmento.")
-    if not fps or fps <= 0:
+    if rate <= 0:
         raise ValueError("Il frame rate deve essere maggiore di zero.")
 
     source = Path(master_file).expanduser().resolve()
-    timebase, ntsc = _rate(fps)
-
-    def to_frames(seconds: float) -> int:
-        return max(0, int(round(float(seconds) * float(fps))))
-
-    normalized = []
-    for segment in segments:
-        source_in = to_frames(segment["master_start"])
-        source_out = to_frames(segment["master_end"])
-        timeline_start = to_frames(segment["timeline_start"])
-        timeline_end = to_frames(segment["timeline_end"])
-        if source_out <= source_in or timeline_end <= timeline_start:
-            raise ValueError("La timeline contiene un segmento di durata nulla.")
-        normalized.append((source_in, source_out, timeline_start, timeline_end))
-
-    sequence_duration = max(item[3] for item in normalized)
-    source_duration = max(to_frames(duration or 0), max(item[1] for item in normalized))
+    timebase, ntsc = _rate(rate)
+    has_audio = channels > 0
+    sequence_duration = clips[-1].end
+    source_duration = max(frame_count, max(clip.source_out for clip in clips))
     file_id = "klipp-source"
     file_element = ET.Element("file", {"id": file_id})
     _append(file_element, "name", source.name)
@@ -76,10 +67,10 @@ def export_premiere_xml(
     if has_audio:
         file_audio = ET.SubElement(file_media, "audio")
         _append(file_audio, "duration", source_duration)
-        _append(file_audio, "channelcount", 2)
+        _append(file_audio, "channelcount", channels)
         audio_characteristics = ET.SubElement(file_audio, "samplecharacteristics")
         _append(audio_characteristics, "depth", 16)
-        _append(audio_characteristics, "samplerate", 48000)
+        _append(audio_characteristics, "samplerate", sample_rate)
 
     root = ET.Element("xmeml", {"version": "5"})
     sequence = ET.SubElement(root, "sequence", {"id": "klipp-sequence"})
@@ -104,16 +95,16 @@ def export_premiere_xml(
         track = ET.SubElement(parent, "track")
         _append(track, "enabled", "TRUE")
         _append(track, "locked", "FALSE")
-        for index, (source_in, source_out, timeline_start, timeline_end) in enumerate(normalized, start=1):
+        for index, clip in enumerate(clips, start=1):
             clip_id = f"{media_type}-{index}"
             item = ET.SubElement(track, "clipitem", {"id": clip_id})
             _append(item, "name", source.stem)
-            _append(item, "duration", timeline_end - timeline_start)
+            _append(item, "duration", clip.end - clip.start)
             _append_rate(item, timebase, ntsc)
-            _append(item, "start", timeline_start)
-            _append(item, "end", timeline_end)
-            _append(item, "in", source_in)
-            _append(item, "out", source_out)
+            _append(item, "start", clip.start)
+            _append(item, "end", clip.end)
+            _append(item, "in", clip.source_in)
+            _append(item, "out", clip.source_out)
             _append(item, "enabled", "TRUE")
             _append(item, "anamorphic", "FALSE")
             if media_type == "video" and index == 1:

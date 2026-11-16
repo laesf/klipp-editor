@@ -18,6 +18,34 @@ interface Segment {
 
 type EditingStyle = "natural" | "dynamic" | "custom";
 
+type ExportFormat = "premiere" | "mp4";
+
+const EXPORT_FORMATS: Record<ExportFormat, {
+  label: string;
+  description: string;
+  extension: string;
+  dialogTitle: string;
+  filterName: string;
+}> = {
+  premiere: {
+    label: "Premiere Pro",
+    description: "Una sequenza XML che rimanda al video originale, pronta da montare. Nessun rendering.",
+    extension: "xml",
+    dialogTitle: "Scegli dove salvare la sequenza per Premiere",
+    filterName: "Sequenza Premiere Pro (XML)",
+  },
+  mp4: {
+    label: "Video MP4",
+    description: "Un nuovo video con i tagli applicati.",
+    extension: "mp4",
+    dialogTitle: "Scegli dove salvare il video montato",
+    filterName: "Video",
+  },
+};
+
+const samePath = (first: string, second: string) =>
+  first.replace(/\\/g, "/").toLocaleLowerCase() === second.replace(/\\/g, "/").toLocaleLowerCase();
+
 // A cold start can take a while on Windows while antivirus software scans
 // the bundled Python runtime.
 const BACKEND_START_TIMEOUT_MS = 60_000;
@@ -56,7 +84,7 @@ export default function App() {
   const [removeFillers, setRemoveFillers] = useState(true);
   const [smartZoom, setSmartZoom] = useState(true);
   const [generateSrt, setGenerateSrt] = useState(true);
-  const [generateXml, setGenerateXml] = useState(false);
+  const [exportFormat, setExportFormat] = useState<ExportFormat>("premiere");
   const [reviewCuts, setReviewCuts] = useState(false);
 
   const [pauseSlider, setPauseSlider] = useState(0.45);
@@ -216,25 +244,35 @@ export default function App() {
     }
   };
 
+  const chooseExportPath = async (source: string): Promise<string | null> => {
+    const format = EXPORT_FORMATS[exportFormat];
+    const sourceName = source.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") || "video";
+    const exportPath = await save({
+      title: format.dialogTitle,
+      filters: [{ name: format.filterName, extensions: [format.extension] }],
+      defaultPath: `${sourceName}_klipp.${format.extension}`,
+    });
+    if (exportPath && samePath(source, exportPath)) {
+      throw new Error("Scegli un percorso diverso dal video originale.");
+    }
+    return exportPath;
+  };
+
+  // The MP4 is the only output Klipp renders, so only it can carry the zoom.
+  const exportOptions = () => ({
+    generate_srt: generateSrt,
+    generate_xml: false,
+    apply_zoom: exportFormat === "mp4" && smartZoom,
+  });
+
   const handleStartIA = async () => {
     if (!selectedFile || !backendConnection) return;
     let analyzedSegments: Segment[] | null = null;
     let exportPath: string | null = null;
     if (!reviewCuts) {
       try {
-        const sourceName = selectedFile.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") || "video";
-        exportPath = await save({
-          title: "Scegli dove salvare il video montato",
-          filters: [{ name: "Video", extensions: ["mp4"] }],
-          defaultPath: `${sourceName}_klipp.mp4`,
-        });
+        exportPath = await chooseExportPath(selectedFile);
         if (!exportPath) return;
-        const normalizedSource = selectedFile.replace(/\\/g, "/").toLocaleLowerCase();
-        const normalizedOutput = exportPath.replace(/\\/g, "/").toLocaleLowerCase();
-        if (normalizedSource === normalizedOutput) {
-          setErrorMsg("Scegli un percorso diverso dal video originale.");
-          return;
-        }
       } catch (err) {
         setErrorMsg((err as Error).message || "Non riesco ad aprire la finestra di salvataggio.");
         return;
@@ -288,9 +326,7 @@ export default function App() {
           video_path: selectedFile,
           export_path: exportPath,
           segments: analyzedSegments,
-          generate_srt: generateSrt,
-          generate_xml: generateXml,
-          apply_zoom: smartZoom,
+          ...exportOptions(),
         }),
       });
       if (!exportResponse.ok) {
@@ -313,12 +349,7 @@ export default function App() {
   const handleExport = async () => {
     if (!backendConnection || !selectedFile) return;
     try {
-      const exportPath = await save({
-        title: "Scegli dove salvare il video finale",
-        filters: [{ name: "Video", extensions: ["mp4"] }],
-        defaultPath: "video_klipp.mp4",
-      });
-
+      const exportPath = await chooseExportPath(selectedFile);
       if (!exportPath) return;
 
       startJob();
@@ -334,9 +365,7 @@ export default function App() {
           video_path: selectedFile,
           export_path: exportPath,
           segments: segments,
-          generate_srt: generateSrt,
-          generate_xml: generateXml,
-          apply_zoom: smartZoom,
+          ...exportOptions(),
         }),
       });
 
@@ -451,9 +480,34 @@ export default function App() {
               />
               <span>
                 <span className="block font-semibold text-text-primary">Rivedi i tagli prima dell’export</span>
-                <span className="mt-1 block text-xs leading-relaxed text-text-secondary">Se disattivato, Klipp crea direttamente il video dopo l’analisi.</span>
+                <span className="mt-1 block text-xs leading-relaxed text-text-secondary">Se disattivato, Klipp esporta direttamente dopo l’analisi.</span>
               </span>
             </label>
+
+            <div className="space-y-3">
+              <h2 className="text-[10px] font-bold tracking-widest text-text-tertiary uppercase">
+                Esporta come
+              </h2>
+              <div role="radiogroup" aria-label="Formato di esportazione" className="grid grid-cols-2 gap-2">
+                {(Object.keys(EXPORT_FORMATS) as ExportFormat[]).map((format) => (
+                  <button
+                    key={format}
+                    type="button"
+                    role="radio"
+                    aria-checked={exportFormat === format}
+                    onClick={() => setExportFormat(format)}
+                    className={`rounded-xl border px-3 py-2 text-sm font-semibold transition-colors ${
+                      exportFormat === format
+                        ? "border-accent bg-accent/10 text-text-primary"
+                        : "border-border-glass bg-bg-glass/30 text-text-secondary hover:text-text-primary"
+                    }`}
+                  >
+                    {EXPORT_FORMATS[format].label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs leading-relaxed text-text-secondary">{EXPORT_FORMATS[exportFormat].description}</p>
+            </div>
 
             <div className="space-y-4">
               <h2 className="text-[10px] font-bold tracking-widest text-text-tertiary uppercase">
@@ -478,24 +532,26 @@ export default function App() {
                 />
               </label>
 
-              <label className="flex items-center justify-between group cursor-pointer">
-                <span className="text-sm font-medium text-text-primary group-hover:text-accent transition-colors">
-                  Smart Zoom automatico
-                </span>
-                <div
-                  className={`w-10 h-5 rounded-full transition-colors relative ${smartZoom ? "bg-accent" : "bg-bg-glass"}`}
-                >
+              {exportFormat === "mp4" && (
+                <label className="flex items-center justify-between group cursor-pointer">
+                  <span className="text-sm font-medium text-text-primary group-hover:text-accent transition-colors">
+                    Smart Zoom automatico
+                  </span>
                   <div
-                    className={`absolute top-1 left-1 w-3 h-3 bg-bg-base rounded-full transition-transform ${smartZoom ? "translate-x-5" : ""}`}
+                    className={`w-10 h-5 rounded-full transition-colors relative ${smartZoom ? "bg-accent" : "bg-bg-glass"}`}
+                  >
+                    <div
+                      className={`absolute top-1 left-1 w-3 h-3 bg-bg-base rounded-full transition-transform ${smartZoom ? "translate-x-5" : ""}`}
+                    />
+                  </div>
+                  <input
+                    type="checkbox"
+                    className="hidden"
+                    checked={smartZoom}
+                    onChange={(e) => { setEditingStyle("custom"); setSmartZoom(e.target.checked); }}
                   />
-                </div>
-                <input
-                  type="checkbox"
-                  className="hidden"
-                  checked={smartZoom}
-                  onChange={(e) => { setEditingStyle("custom"); setSmartZoom(e.target.checked); }}
-                />
-              </label>
+                </label>
+              )}
 
               <label className="flex items-center justify-between group cursor-pointer">
                 <span className="text-sm font-medium text-text-primary group-hover:text-accent transition-colors">
@@ -516,24 +572,6 @@ export default function App() {
                 />
               </label>
 
-              <label className="flex items-center justify-between group cursor-pointer">
-                <span className="text-sm font-medium text-text-primary group-hover:text-accent transition-colors">
-                  Progetto Premiere Pro (XML)
-                </span>
-                <div
-                  className={`w-10 h-5 rounded-full transition-colors relative ${generateXml ? "bg-accent" : "bg-bg-glass"}`}
-                >
-                  <div
-                    className={`absolute top-1 left-1 w-3 h-3 bg-bg-base rounded-full transition-transform ${generateXml ? "translate-x-5" : ""}`}
-                  />
-                </div>
-                <input
-                  type="checkbox"
-                  className="hidden"
-                  checked={generateXml}
-                  onChange={(e) => setGenerateXml(e.target.checked)}
-                />
-              </label>
             </div>
 
             <div className="space-y-4">
@@ -873,7 +911,9 @@ export default function App() {
                     disabled={!hasSelectedSegments}
                     className={`flex-1 py-3 font-bold rounded-xl transition-all text-sm ${hasSelectedSegments ? "bg-accent text-bg-base hover:shadow-[0_0_20px_rgba(220,195,170,0.4)] cursor-pointer" : "bg-bg-glass text-text-tertiary cursor-not-allowed"}`}
                   >
-                    {hasSelectedSegments ? "Esporta video" : "Seleziona almeno una frase"}
+                    {hasSelectedSegments
+                      ? exportFormat === "premiere" ? "Esporta per Premiere" : "Esporta video"
+                      : "Seleziona almeno una frase"}
                   </button>
                 </div>
               </div>

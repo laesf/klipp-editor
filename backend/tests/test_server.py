@@ -1,13 +1,17 @@
 import os
+import time
 import xml.etree.ElementTree as ET
+from fractions import Fraction
 
 import av
 import imageio_ffmpeg
 import pytest
 from fastapi.testclient import TestClient
 
+import media_kit
 import models
 import server
+from media import MediaInfo
 
 TOKEN = "test-token"
 
@@ -121,6 +125,19 @@ def test_analysis_returns_selectable_segments(client, transcript, sample_video):
         (2, "Oggi", True),
     ]
     assert_idle(client)
+
+
+def test_analysis_returns_cuts_on_video_frames(client, transcript, tmp_path):
+    source = media_kit.make_source(tmp_path / "late-audio.mp4", duration=3.0, audio_delay=0.1)
+    offset = server.probe(source).audio_offset
+    transcript([[("Uno", 1.0, 1.6)]])
+
+    [segment] = client.post("/analyze", json=analyze_request(source, pre_pad=0.0, post_pad=0.0)).json()["segments"]
+
+    # Analysis runs on the decoded audio, which starts after the first frame.
+    for edge, heard in ((segment["start"], 1.0), (segment["end"], 1.6)):
+        assert edge * 25 == pytest.approx(round(edge * 25), abs=1e-6)
+        assert abs(edge - (heard + offset)) <= 1 / 25
 
 
 def test_reanalysing_with_other_settings_reuses_the_transcript(client, transcript, sample_video):
@@ -251,6 +268,39 @@ def test_exports_the_selected_segments_with_subtitles_and_xml(client, sample_vid
         "montaggio_premiere.xml",
     ]
     assert_idle(client)
+
+
+def test_premiere_export_writes_the_sequence_without_rendering(client, monkeypatch, sample_video, tmp_path):
+    def no_render(*args, **kwargs):
+        raise AssertionError("the Premiere export must not render")
+
+    monkeypatch.setattr(server, "_render_with_fallback", no_render)
+    output = tmp_path / "montaggio.xml"
+
+    response = client.post(
+        "/export", json=export_request(sample_video, output, [(0.5, 1.5), (3.0, 4.0)], generate_srt=True)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["files"] == {"video": None, "srt": str(tmp_path / "montaggio.srt"), "premiere_xml": str(output)}
+    clips = ET.parse(output).getroot().findall("sequence/media/video/track/clipitem")
+    assert [(c.findtext("in"), c.findtext("out")) for c in clips] == [("15", "45"), ("90", "120")]
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["montaggio.srt", "montaggio.xml"]
+    assert_idle(client)
+
+
+def test_premiere_export_of_an_hour_with_a_thousand_cuts_is_quick(client, monkeypatch, sample_video, tmp_path):
+    hour = MediaInfo(duration=3600.0, rate=Fraction(30000, 1001), width=1920, height=1080,
+                     audio_streams=1, channels=2, sample_rate=48000)
+    monkeypatch.setattr(server, "probe", lambda path: hour)
+    cuts = [(3.6 * index, 3.6 * index + 2.5) for index in range(1000)]
+
+    started = time.perf_counter()
+    response = client.post("/export", json=export_request(sample_video, tmp_path / "ora.xml", cuts))
+
+    assert response.status_code == 200, response.text
+    assert time.perf_counter() - started < 2
+    assert len(ET.parse(tmp_path / "ora.xml").getroot().findall("sequence/media/video/track/clipitem")) == 1000
 
 
 def test_long_timelines_are_rendered_in_chunks_and_joined_seamlessly(client, monkeypatch, sample_video, tmp_path):

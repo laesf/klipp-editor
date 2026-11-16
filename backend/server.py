@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 from collections import OrderedDict
+from fractions import Fraction
 from pathlib import Path
 from typing import Literal
 
@@ -24,6 +25,7 @@ from media import MediaInfo, probe
 import models
 from nle_export import export_premiere_xml
 from subtitles import generate_srt
+from timeline import Clip, align_to_frames, montage
 
 
 API_TOKEN = os.environ.get("KLIPP_API_TOKEN", "")
@@ -149,10 +151,11 @@ def _input_video(path_value: str) -> Path:
     return path
 
 
-def _output_video(path_value: str, source: Path) -> Path:
+def _output_path(path_value: str, source: Path) -> Path:
+    """An .mp4 path renders the edit; an .xml path writes only the Premiere sequence."""
     path = Path(path_value).expanduser().resolve()
-    if path.suffix.lower() != ".mp4":
-        raise HTTPException(status_code=400, detail="Scegli un percorso di esportazione .mp4.")
+    if path.suffix.lower() not in {".mp4", ".xml"}:
+        raise HTTPException(status_code=400, detail="Scegli un percorso di esportazione .mp4 o .xml.")
     if path == source:
         raise HTTPException(status_code=400, detail="Il file esportato non può sovrascrivere il video originale.")
     if not path.parent.is_dir():
@@ -170,6 +173,10 @@ def _media_info(path: Path) -> MediaInfo:
     if not info.has_audio:
         raise HTTPException(status_code=400, detail="Il video non contiene una traccia audio.")
     return info
+
+
+def _frame_count(info: MediaInfo) -> int:
+    return int(info.duration * info.rate)
 
 
 def _transcript_key(path: Path, req: AnalyzeRequest) -> tuple:
@@ -274,7 +281,7 @@ def analyze_video(req: AnalyzeRequest):
     _begin_job("Preparazione video…")
     try:
         video_path = _input_video(req.video_path)
-        _media_info(video_path)
+        info = _media_info(video_path)
         transcript, duration, loudness = _transcribe(video_path, req)
         raw_segments = SemanticVideoEngine.plan_cuts(
             transcript,
@@ -285,6 +292,7 @@ def analyze_video(req: AnalyzeRequest):
             post_pad=req.post_pad,
             loudness=loudness,
         )
+        raw_segments = align_to_frames(raw_segments, info.rate, info.audio_offset, loudness, _frame_count(info))
 
         if not raw_segments:
             raise HTTPException(
@@ -380,28 +388,38 @@ def _render_chunk(
     ffmpeg_exe: str,
     source_path: Path,
     output_path: Path,
-    segments: list[dict],
+    clips: list[Clip],
+    zooms: list[bool],
     *,
     width: int,
     height: int,
-    fps: float,
+    rate: Fraction,
+    video_start: float,
+    sample_rate: int,
     encoder: dict,
     threads: int,
     on_progress,
 ) -> None:
-    """Render consecutive segments to a QuickTime file with uncompressed audio."""
-    window_start = segments[0]["master_start"]
-    window_end = segments[-1]["master_end"]
+    """Render consecutive clips to a QuickTime file with uncompressed audio."""
+
+    def at(frame: int) -> Fraction:
+        return Fraction(video_start) + frame / rate
+
+    def timeline_samples(frame: int) -> int:
+        return round(frame * sample_rate / rate)
+
+    # Video is trimmed half a frame before each boundary, so a timestamp
+    # rounded by the container cannot drop or add a frame; audio is trimmed on
+    # the boundary itself, so sound and picture cut at the same instant.
+    half_frame = 1 / (2 * rate)
+    window_start = max(Fraction(0), at(clips[0].source_in) - half_frame)
+    window_end = at(clips[-1].source_out)
     filters = []
-    concat_inputs = []
-    for index, segment in enumerate(segments):
-        start = _ffmpeg_filter_number(segment["master_start"] - window_start)
-        end = _ffmpeg_filter_number(segment["master_end"] - window_start)
-        duration = max(0.01, segment["master_end"] - segment["master_start"])
-        video_filter = (
-            f"[0:v:0]trim=start={start}:end={end},setpts=PTS-STARTPTS,"
-        )
-        if segment["zoom"]:
+    for index, (clip, zoom) in enumerate(zip(clips, zooms)):
+        video_in = _ffmpeg_filter_number(max(Fraction(0), at(clip.source_in) - half_frame - window_start))
+        video_out = _ffmpeg_filter_number(at(clip.source_out) - half_frame - window_start)
+        video_filter = f"[0:v:0]trim=start={video_in}:end={video_out},setpts=PTS-STARTPTS,"
+        if zoom:
             video_filter += (
                 f"scale=ceil(iw*1.12/2)*2:ceil(ih*1.12/2)*2:flags=lanczos,"
             )
@@ -411,20 +429,30 @@ def _render_chunk(
         )
         filters.append(video_filter)
 
+        duration = float((clip.source_out - clip.source_in) / rate)
         fade = min(0.015, duration / 2)
         fade_start = max(0.0, duration - fade)
+        audio_in = _ffmpeg_filter_number(at(clip.source_in) - window_start)
+        # Timestamps are shifted by the cut, not by the first sample: where the
+        # audio starts after the picture, the gap is filled with silence
+        # instead of pulling the sound early. At 29.97 fps a frame is not a
+        # whole number of samples, so each clip gets the samples between its
+        # edges on the timeline and rounding never adds up.
+        samples = timeline_samples(clip.end) - timeline_samples(clip.start)
         audio_filter = (
-            f"[0:a:0]atrim=start={start}:end={end},asetpts=PTS-STARTPTS,"
+            f"[0:a:0]atrim=start={audio_in}:end={_ffmpeg_filter_number(at(clip.source_out) - window_start)},"
+            f"asetpts=PTS-{audio_in}/TB,aresample=async=1:first_pts=0,"
+            f"apad=whole_len={samples},atrim=end_sample={samples},"
             f"afade=t=in:st=0:d={_ffmpeg_filter_number(fade)},"
             f"afade=t=out:st={_ffmpeg_filter_number(fade_start)}:d={_ffmpeg_filter_number(fade)}[a{index}]"
         )
         filters.append(audio_filter)
-        concat_inputs.extend([f"[v{index}]", f"[a{index}]"])
 
-    filters.append(
-        "".join(concat_inputs)
-        + f"concat=n={len(segments)}:v=1:a=1[vout][aout]"
-    )
+    # Picture and sound are joined separately: a joint concat pads each clip's
+    # audio to the length of its frames, which shifts the sound of later clips.
+    count = len(clips)
+    filters.append("".join(f"[v{index}]" for index in range(count)) + f"concat=n={count}:v=1:a=0[vout]")
+    filters.append("".join(f"[a{index}]" for index in range(count)) + f"concat=n={count}:v=0:a=1[aout]")
     filter_graph = ";".join(filters)
     filter_path = None
     try:
@@ -459,8 +487,8 @@ def _render_chunk(
         if encoder.get("bitrate"):
             command.extend(["-b:v", encoder["bitrate"]])
         command.extend(encoder.get("ffmpeg_params", []))
-        command.extend(["-c:a", "pcm_s16le", "-r", str(fps), "-fps_mode", "cfr", "-threads", str(threads)])
-        chunk_duration = sum(segment["master_end"] - segment["master_start"] for segment in segments)
+        command.extend(["-c:a", "pcm_s16le", "-r", str(rate), "-fps_mode", "cfr", "-threads", str(threads)])
+        chunk_duration = float((clips[-1].end - clips[0].start) / rate)
         _run_ffmpeg(command, output_path, chunk_duration, on_progress)
     finally:
         if filter_path is not None:
@@ -471,31 +499,39 @@ def _run_ffmpeg_render(
     ffmpeg_exe: str,
     source_path: Path,
     output_path: Path,
-    segments: list[dict],
+    clips: list[Clip],
+    zooms: list[bool],
     *,
     width: int,
     height: int,
-    fps: float,
+    rate: Fraction,
+    video_start: float,
+    sample_rate: int,
     output_duration: float,
     encoder: dict,
     threads: int,
     on_progress,
 ) -> None:
-    chunks = [segments[i : i + _SEGMENTS_PER_CHUNK] for i in range(0, len(segments), _SEGMENTS_PER_CHUNK)]
+    starts = range(0, len(clips), _SEGMENTS_PER_CHUNK)
     with tempfile.TemporaryDirectory(prefix=".klipp-render-", dir=output_path.parent) as temp_dir:
         parts = []
+        durations = []
         rendered = 0.0
-        for index, chunk in enumerate(chunks):
+        for index, first in enumerate(starts):
+            chunk = clips[first : first + _SEGMENTS_PER_CHUNK]
             part = Path(temp_dir) / f"part-{index:04d}.mov"
-            chunk_duration = sum(segment["master_end"] - segment["master_start"] for segment in chunk)
+            chunk_duration = float((chunk[-1].end - chunk[0].start) / rate)
             _render_chunk(
                 ffmpeg_exe,
                 source_path,
                 part,
                 chunk,
+                zooms[first : first + _SEGMENTS_PER_CHUNK],
                 width=width,
                 height=height,
-                fps=fps,
+                rate=rate,
+                video_start=video_start,
+                sample_rate=sample_rate,
                 encoder=encoder,
                 threads=threads,
                 on_progress=lambda fraction, done=rendered, length=chunk_duration: on_progress(
@@ -503,11 +539,17 @@ def _run_ffmpeg_render(
                 ),
             )
             parts.append(part)
+            durations.append(Fraction(chunk[-1].end - chunk[0].start) / rate)
             rendered += chunk_duration
 
         playlist = Path(temp_dir) / "parts.txt"
+        # The demuxer would place each part after its longer stream; the
+        # duration of its frames keeps both streams on the frame grid.
         playlist.write_text(
-            "".join("file '{}'\n".format(part.as_posix().replace("'", "'\\''")) for part in parts),
+            "".join(
+                "file '{}'\nduration {}\n".format(part.as_posix().replace("'", "'\\''"), _ffmpeg_filter_number(duration))
+                for part, duration in zip(parts, durations)
+            ),
             encoding="utf-8",
         )
         # The audio is encoded once over the joined timeline, so AAC priming
@@ -540,30 +582,31 @@ def _render_with_fallback(
     ffmpeg_exe: str,
     source_path: Path,
     output_path: Path,
-    segments: list[dict],
+    clips: list[Clip],
+    zooms: list[bool],
     *,
     width: int,
     height: int,
-    fps: float,
+    rate: Fraction,
+    video_start: float,
+    sample_rate: int,
     output_duration: float,
     threads: int,
     on_progress,
 ) -> None:
-    encoder = detect_hardware_config(width, height, fps)
+    options = dict(
+        width=width,
+        height=height,
+        rate=rate,
+        video_start=video_start,
+        sample_rate=sample_rate,
+        output_duration=output_duration,
+        threads=threads,
+        on_progress=on_progress,
+    )
+    encoder = detect_hardware_config(width, height, float(rate))
     try:
-        _run_ffmpeg_render(
-            ffmpeg_exe,
-            source_path,
-            output_path,
-            segments,
-            width=width,
-            height=height,
-            fps=fps,
-            output_duration=output_duration,
-            encoder=encoder,
-            threads=threads,
-            on_progress=on_progress,
-        )
+        _run_ffmpeg_render(ffmpeg_exe, source_path, output_path, clips, zooms, encoder=encoder, **options)
     except JobCancelled:
         raise
     except Exception:
@@ -571,17 +614,7 @@ def _render_with_fallback(
             raise
         output_path.unlink(missing_ok=True)
         _run_ffmpeg_render(
-            ffmpeg_exe,
-            source_path,
-            output_path,
-            segments,
-            width=width,
-            height=height,
-            fps=fps,
-            output_duration=output_duration,
-            encoder=_software_encoder_config(),
-            threads=threads,
-            on_progress=on_progress,
+            ffmpeg_exe, source_path, output_path, clips, zooms, encoder=_software_encoder_config(), **options
         )
 
 
@@ -591,57 +624,34 @@ def export_video(req: ExportRequest):
     temp_paths: list[Path] = []
     try:
         source_path = _input_video(req.video_path)
-        output_path = _output_video(req.export_path, source_path)
+        output_path = _output_path(req.export_path, source_path)
+        render = output_path.suffix.lower() == ".mp4"
         selected = sorted((s for s in req.segments if s.selected), key=lambda s: (s.start, s.end))
         if not selected:
             raise HTTPException(status_code=400, detail="Seleziona almeno un segmento da esportare.")
 
         video = _media_info(source_path)
-
-        current_time = 0.0
-        previous_source_end = 0.0
-        montage_segments = []
+        try:
+            clips = montage(
+                [{"start": segment.start, "end": segment.end, "text": " ".join(segment.text.split())} for segment in selected],
+                video.rate,
+                _frame_count(video),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if not clips:
+            raise HTTPException(status_code=400, detail="Nessun segmento valido da esportare.")
         target_width = max(2, video.width - video.width % 2)
         target_height = max(2, video.height - video.height % 2)
+        # Zoom in on a clip that follows a pause, to hide the jump in the picture.
+        zoom_after = round(0.3 * video.rate)
+        zooms = [
+            req.apply_zoom and index > 0 and clip.source_in - clips[index - 1].source_out >= zoom_after
+            for index, clip in enumerate(clips)
+        ]
+        output_duration = clips[-1].end / video.rate
 
-        for segment in selected:
-            start = max(0.0, float(segment.start))
-            end = min(video.duration, float(segment.end))
-            if start >= video.duration or start >= end:
-                continue
-            if montage_segments and start < previous_source_end - 0.001:
-                raise HTTPException(status_code=422, detail="I segmenti selezionati si sovrappongono.")
-
-            gap_from_previous = start - previous_source_end
-            zoom = req.apply_zoom and bool(montage_segments) and gap_from_previous >= 0.3
-            clip_duration = end - start
-            montage_segments.append(
-                {
-                    "start": current_time,
-                    "end": current_time + clip_duration,
-                    "text": " ".join(segment.text.split()),
-                    "master_start": start,
-                    "master_end": end,
-                    "timeline_start": current_time,
-                    "timeline_end": current_time + clip_duration,
-                    "zoom": zoom,
-                }
-            )
-            current_time += clip_duration
-            previous_source_end = end
-
-        if not montage_segments:
-            raise HTTPException(status_code=400, detail="Nessun segmento valido da esportare.")
-
-        def render_callback(fraction):
-            _set_job_state("Rendering video…", fraction)
-
-        import imageio_ffmpeg
-
-        ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
-        render_threads = min(os.cpu_count() or 4, 8)
-
-        # Render beside the target and only replace it after all requested files
+        # Write beside the target and only replace it after all requested files
         # have been generated successfully.
         def temp_output(suffix: str) -> Path:
             fd, name = tempfile.mkstemp(prefix=f".{output_path.stem}-", suffix=suffix, dir=output_path.parent)
@@ -651,50 +661,55 @@ def export_video(req: ExportRequest):
             temp_paths.append(path)
             return path
 
-        video_temp = temp_output(".mp4")
-        _render_with_fallback(
-            ffmpeg_exe,
-            source_path,
-            video_temp,
-            montage_segments,
-            width=target_width,
-            height=target_height,
-            fps=video.fps,
-            output_duration=current_time,
-            threads=render_threads,
-            on_progress=render_callback,
-        )
-        _raise_if_cancelled()
+        outputs: dict[str, tuple[Path, Path] | None] = {"video": None, "srt": None, "premiere_xml": None}
+        if render:
+            import imageio_ffmpeg
 
-        srt_temp = None
-        xml_temp = None
+            video_temp = temp_output(".mp4")
+            _render_with_fallback(
+                imageio_ffmpeg.get_ffmpeg_exe(),
+                source_path,
+                video_temp,
+                clips,
+                zooms,
+                width=target_width,
+                height=target_height,
+                rate=video.rate,
+                video_start=video.video_start,
+                sample_rate=video.sample_rate,
+                output_duration=float(output_duration),
+                threads=min(os.cpu_count() or 4, 8),
+                on_progress=lambda fraction: _set_job_state("Rendering video…", fraction),
+            )
+            _raise_if_cancelled()
+            outputs["video"] = (video_temp, output_path)
         if req.generate_srt:
             srt_temp = temp_output(".srt")
-            generate_srt(montage_segments, str(srt_temp))
-        if req.generate_xml:
+            generate_srt(
+                [{"start": float(c.start / video.rate), "end": float(c.end / video.rate), "text": c.text} for c in clips],
+                str(srt_temp),
+            )
+            outputs["srt"] = (srt_temp, output_path.with_suffix(".srt"))
+        if req.generate_xml or not render:
             xml_temp = temp_output(".xml")
             export_premiere_xml(
-                "Klipp Sequence", str(source_path), video.fps, montage_segments, str(xml_temp),
-                width=target_width, height=target_height, duration=video.duration,
-                has_audio=True,
+                source_path.stem, str(source_path), video.rate, clips, str(xml_temp),
+                width=video.width, height=video.height, frame_count=_frame_count(video),
+                channels=video.channels, sample_rate=video.sample_rate,
             )
+            xml_path = output_path.with_name(f"{output_path.stem}_premiere.xml") if render else output_path
+            outputs["premiere_xml"] = (xml_temp, xml_path)
 
         _set_job_state("Salvataggio file…", 0.98)
-        os.replace(video_temp, output_path)
-        if srt_temp is not None:
-            os.replace(srt_temp, output_path.with_suffix(".srt"))
-        if xml_temp is not None:
-            os.replace(xml_temp, output_path.with_name(f"{output_path.stem}_premiere.xml"))
+        for written in outputs.values():
+            if written is not None:
+                os.replace(*written)
 
         _set_job_state("Esportazione completata.", 1.0)
         return {
             "status": "success",
             "message": f"Esportazione completata.\n\n{output_path.parent}",
-            "files": {
-                "video": str(output_path),
-                "srt": str(output_path.with_suffix(".srt")) if req.generate_srt else None,
-                "premiere_xml": str(output_path.with_name(f"{output_path.stem}_premiere.xml")) if req.generate_xml else None,
-            },
+            "files": {name: str(written[1]) if written else None for name, written in outputs.items()},
         }
     except HTTPException:
         raise

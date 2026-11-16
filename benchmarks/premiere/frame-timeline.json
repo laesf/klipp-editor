@@ -1,0 +1,6167 @@
+{
+ "commit": "61ca525bcf36f07e9dbfe151c593a562ccd23dac (backend modified)",
+ "platform": "macOS-27.0.1-arm64-arm-64bit",
+ "encoder": "h264_videotoolbox",
+ "duration": 20.0,
+ "runs": [
+  {
+   "rate": "24000/1001",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 320,
+    "decoded_frames": 320,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     10,
+     58
+    ],
+    [
+     69,
+     90
+    ],
+    [
+     103,
+     132
+    ],
+    [
+     151,
+     174
+    ],
+    [
+     187,
+     225
+    ],
+    [
+     247,
+     281
+    ],
+    [
+     290,
+     337
+    ],
+    [
+     352,
+     373
+    ],
+    [
+     395,
+     454
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "24000/1001"
+   },
+   "seed": 0,
+   "segments": 9,
+   "export_seconds": 0.65,
+   "probed_fps": 23.976023976023978
+  },
+  {
+   "rate": "24000/1001",
+   "clips": 10,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 309,
+    "decoded_frames": 309,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     4,
+     56
+    ],
+    [
+     74,
+     95
+    ],
+    [
+     108,
+     139
+    ],
+    [
+     155,
+     204
+    ],
+    [
+     209,
+     217
+    ],
+    [
+     238,
+     268
+    ],
+    [
+     287,
+     294
+    ],
+    [
+     306,
+     351
+    ],
+    [
+     359,
+     416
+    ],
+    [
+     437,
+     446
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "24000/1001"
+   },
+   "seed": 1,
+   "segments": 10,
+   "export_seconds": 0.64,
+   "probed_fps": 23.976023976023978
+  },
+  {
+   "rate": "24000/1001",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 317,
+    "decoded_frames": 317,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     12,
+     69
+    ],
+    [
+     72,
+     84
+    ],
+    [
+     104,
+     150
+    ],
+    [
+     167,
+     191
+    ],
+    [
+     206,
+     245
+    ],
+    [
+     260,
+     276
+    ],
+    [
+     288,
+     316
+    ],
+    [
+     334,
+     393
+    ],
+    [
+     416,
+     452
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "24000/1001"
+   },
+   "seed": 2,
+   "segments": 9,
+   "export_seconds": 0.63,
+   "probed_fps": 23.976023976023978
+  },
+  {
+   "rate": "24",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 319,
+    "decoded_frames": 319,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     10,
+     58
+    ],
+    [
+     69,
+     90
+    ],
+    [
+     104,
+     132
+    ],
+    [
+     151,
+     175
+    ],
+    [
+     187,
+     225
+    ],
+    [
+     247,
+     281
+    ],
+    [
+     290,
+     337
+    ],
+    [
+     353,
+     373
+    ],
+    [
+     395,
+     454
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "24"
+   },
+   "seed": 0,
+   "segments": 9,
+   "export_seconds": 0.66,
+   "probed_fps": 24.0
+  },
+  {
+   "rate": "24",
+   "clips": 10,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 310,
+    "decoded_frames": 310,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     4,
+     56
+    ],
+    [
+     75,
+     95
+    ],
+    [
+     108,
+     139
+    ],
+    [
+     156,
+     205
+    ],
+    [
+     209,
+     218
+    ],
+    [
+     238,
+     268
+    ],
+    [
+     287,
+     294
+    ],
+    [
+     306,
+     352
+    ],
+    [
+     359,
+     416
+    ],
+    [
+     438,
+     447
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "24"
+   },
+   "seed": 1,
+   "segments": 10,
+   "export_seconds": 0.64,
+   "probed_fps": 24.0
+  },
+  {
+   "rate": "24",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 317,
+    "decoded_frames": 317,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     12,
+     69
+    ],
+    [
+     72,
+     84
+    ],
+    [
+     105,
+     151
+    ],
+    [
+     167,
+     191
+    ],
+    [
+     207,
+     246
+    ],
+    [
+     261,
+     276
+    ],
+    [
+     288,
+     316
+    ],
+    [
+     334,
+     394
+    ],
+    [
+     417,
+     453
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "24"
+   },
+   "seed": 2,
+   "segments": 9,
+   "export_seconds": 0.65,
+   "probed_fps": 24.0
+  },
+  {
+   "rate": "25",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 333,
+    "decoded_frames": 333,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     11,
+     60
+    ],
+    [
+     72,
+     94
+    ],
+    [
+     108,
+     138
+    ],
+    [
+     158,
+     182
+    ],
+    [
+     195,
+     235
+    ],
+    [
+     258,
+     293
+    ],
+    [
+     302,
+     351
+    ],
+    [
+     367,
+     389
+    ],
+    [
+     411,
+     473
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "25"
+   },
+   "seed": 0,
+   "segments": 9,
+   "export_seconds": 0.67,
+   "probed_fps": 25.0
+  },
+  {
+   "rate": "25",
+   "clips": 10,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 321,
+    "decoded_frames": 321,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     4,
+     58
+    ],
+    [
+     78,
+     99
+    ],
+    [
+     113,
+     145
+    ],
+    [
+     162,
+     213
+    ],
+    [
+     218,
+     227
+    ],
+    [
+     248,
+     279
+    ],
+    [
+     299,
+     307
+    ],
+    [
+     319,
+     366
+    ],
+    [
+     374,
+     433
+    ],
+    [
+     456,
+     465
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "25"
+   },
+   "seed": 1,
+   "segments": 10,
+   "export_seconds": 0.66,
+   "probed_fps": 25.0
+  },
+  {
+   "rate": "25",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 331,
+    "decoded_frames": 331,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     12,
+     72
+    ],
+    [
+     75,
+     88
+    ],
+    [
+     109,
+     157
+    ],
+    [
+     174,
+     199
+    ],
+    [
+     215,
+     256
+    ],
+    [
+     272,
+     288
+    ],
+    [
+     300,
+     329
+    ],
+    [
+     348,
+     410
+    ],
+    [
+     434,
+     471
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "25"
+   },
+   "seed": 2,
+   "segments": 9,
+   "export_seconds": 0.66,
+   "probed_fps": 25.0
+  },
+  {
+   "rate": "30000/1001",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 399,
+    "decoded_frames": 399,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     13,
+     72
+    ],
+    [
+     86,
+     113
+    ],
+    [
+     129,
+     165
+    ],
+    [
+     189,
+     218
+    ],
+    [
+     234,
+     281
+    ],
+    [
+     309,
+     351
+    ],
+    [
+     362,
+     421
+    ],
+    [
+     440,
+     466
+    ],
+    [
+     493,
+     567
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      1
+     ],
+     [
+      -1
+     ],
+     [
+      -1
+     ],
+     [
+      -1
+     ],
+     [
+      -1
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     -1,
+     1
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      1
+     ],
+     [
+      -1
+     ],
+     [
+      -1
+     ],
+     [
+      -1
+     ],
+     [
+      -1
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     -1,
+     1
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "30000/1001"
+   },
+   "seed": 0,
+   "segments": 9,
+   "export_seconds": 0.76,
+   "probed_fps": 29.97002997002997
+  },
+  {
+   "rate": "30000/1001",
+   "clips": 10,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 387,
+    "decoded_frames": 387,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     5,
+     69
+    ],
+    [
+     93,
+     119
+    ],
+    [
+     135,
+     174
+    ],
+    [
+     194,
+     255
+    ],
+    [
+     261,
+     272
+    ],
+    [
+     297,
+     335
+    ],
+    [
+     359,
+     368
+    ],
+    [
+     383,
+     439
+    ],
+    [
+     448,
+     520
+    ],
+    [
+     547,
+     558
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      -1
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      1
+     ],
+     [
+      -1
+     ]
+    ],
+    "range": [
+     -1,
+     1
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      -1
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      1
+     ],
+     [
+      -1
+     ]
+    ],
+    "range": [
+     -1,
+     1
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "30000/1001"
+   },
+   "seed": 1,
+   "segments": 10,
+   "export_seconds": 0.71,
+   "probed_fps": 29.97002997002997
+  },
+  {
+   "rate": "30000/1001",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 396,
+    "decoded_frames": 396,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     15,
+     86
+    ],
+    [
+     90,
+     105
+    ],
+    [
+     131,
+     188
+    ],
+    [
+     209,
+     238
+    ],
+    [
+     258,
+     307
+    ],
+    [
+     326,
+     345
+    ],
+    [
+     359,
+     395
+    ],
+    [
+     417,
+     492
+    ],
+    [
+     520,
+     565
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      -1
+     ],
+     [
+      -1
+     ],
+     [
+      0
+     ],
+     [
+      -1
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     -1,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      -1
+     ],
+     [
+      -1
+     ],
+     [
+      0
+     ],
+     [
+      -1
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     -1,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "30000/1001"
+   },
+   "seed": 2,
+   "segments": 9,
+   "export_seconds": 0.75,
+   "probed_fps": 29.97002997002997
+  },
+  {
+   "rate": "30",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 398,
+    "decoded_frames": 398,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     13,
+     72
+    ],
+    [
+     87,
+     113
+    ],
+    [
+     129,
+     165
+    ],
+    [
+     189,
+     218
+    ],
+    [
+     234,
+     282
+    ],
+    [
+     309,
+     351
+    ],
+    [
+     362,
+     421
+    ],
+    [
+     441,
+     466
+    ],
+    [
+     494,
+     568
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "30"
+   },
+   "seed": 0,
+   "segments": 9,
+   "export_seconds": 0.75,
+   "probed_fps": 30.0
+  },
+  {
+   "rate": "30",
+   "clips": 10,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 386,
+    "decoded_frames": 386,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     5,
+     69
+    ],
+    [
+     93,
+     119
+    ],
+    [
+     135,
+     174
+    ],
+    [
+     195,
+     256
+    ],
+    [
+     261,
+     272
+    ],
+    [
+     298,
+     335
+    ],
+    [
+     359,
+     368
+    ],
+    [
+     383,
+     440
+    ],
+    [
+     449,
+     520
+    ],
+    [
+     547,
+     558
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "30"
+   },
+   "seed": 1,
+   "segments": 10,
+   "export_seconds": 0.73,
+   "probed_fps": 30.0
+  },
+  {
+   "rate": "30",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 396,
+    "decoded_frames": 396,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     15,
+     86
+    ],
+    [
+     90,
+     105
+    ],
+    [
+     131,
+     188
+    ],
+    [
+     209,
+     239
+    ],
+    [
+     258,
+     307
+    ],
+    [
+     326,
+     345
+    ],
+    [
+     360,
+     395
+    ],
+    [
+     417,
+     492
+    ],
+    [
+     521,
+     566
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "30"
+   },
+   "seed": 2,
+   "segments": 9,
+   "export_seconds": 0.74,
+   "probed_fps": 30.0
+  },
+  {
+   "rate": "50",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 663,
+    "decoded_frames": 663,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     22,
+     120
+    ],
+    [
+     144,
+     188
+    ],
+    [
+     216,
+     275
+    ],
+    [
+     315,
+     364
+    ],
+    [
+     390,
+     469
+    ],
+    [
+     515,
+     586
+    ],
+    [
+     604,
+     702
+    ],
+    [
+     735,
+     777
+    ],
+    [
+     823,
+     946
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "50"
+   },
+   "seed": 0,
+   "segments": 9,
+   "export_seconds": 1.04,
+   "probed_fps": 50.0
+  },
+  {
+   "rate": "50",
+   "clips": 10,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 646,
+    "decoded_frames": 646,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     8,
+     116
+    ],
+    [
+     155,
+     198
+    ],
+    [
+     226,
+     290
+    ],
+    [
+     324,
+     426
+    ],
+    [
+     435,
+     453
+    ],
+    [
+     496,
+     559
+    ],
+    [
+     598,
+     613
+    ],
+    [
+     638,
+     733
+    ],
+    [
+     748,
+     867
+    ],
+    [
+     912,
+     931
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "50"
+   },
+   "seed": 1,
+   "segments": 10,
+   "export_seconds": 1.0,
+   "probed_fps": 50.0
+  },
+  {
+   "rate": "50",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 659,
+    "decoded_frames": 659,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     24,
+     143
+    ],
+    [
+     151,
+     175
+    ],
+    [
+     218,
+     314
+    ],
+    [
+     349,
+     398
+    ],
+    [
+     430,
+     512
+    ],
+    [
+     543,
+     575
+    ],
+    [
+     600,
+     658
+    ],
+    [
+     696,
+     820
+    ],
+    [
+     868,
+     943
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "50"
+   },
+   "seed": 2,
+   "segments": 9,
+   "export_seconds": 1.03,
+   "probed_fps": 50.0
+  },
+  {
+   "rate": "60000/1001",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 794,
+    "decoded_frames": 794,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     26,
+     144
+    ],
+    [
+     173,
+     225
+    ],
+    [
+     259,
+     330
+    ],
+    [
+     378,
+     436
+    ],
+    [
+     468,
+     563
+    ],
+    [
+     618,
+     702
+    ],
+    [
+     724,
+     841
+    ],
+    [
+     881,
+     932
+    ],
+    [
+     986,
+     1134
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      -1
+     ],
+     [
+      0
+     ],
+     [
+      -1
+     ],
+     [
+      -1
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      -1
+     ],
+     [
+      -1
+     ]
+    ],
+    "range": [
+     -1,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      -1
+     ],
+     [
+      0
+     ],
+     [
+      -1
+     ],
+     [
+      -1
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      -1
+     ],
+     [
+      -1
+     ]
+    ],
+    "range": [
+     -1,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "60000/1001"
+   },
+   "seed": 0,
+   "segments": 9,
+   "export_seconds": 1.19,
+   "probed_fps": 59.94005994005994
+  },
+  {
+   "rate": "60000/1001",
+   "clips": 10,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 773,
+    "decoded_frames": 773,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     9,
+     139
+    ],
+    [
+     186,
+     238
+    ],
+    [
+     271,
+     348
+    ],
+    [
+     389,
+     511
+    ],
+    [
+     522,
+     543
+    ],
+    [
+     595,
+     670
+    ],
+    [
+     717,
+     735
+    ],
+    [
+     765,
+     878
+    ],
+    [
+     896,
+     1039
+    ],
+    [
+     1094,
+     1116
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      -1
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      1
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     -1,
+     1
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      -1
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      1
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     -1,
+     1
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "60000/1001"
+   },
+   "seed": 1,
+   "segments": 10,
+   "export_seconds": 1.16,
+   "probed_fps": 59.94005994005994
+  },
+  {
+   "rate": "60000/1001",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 791,
+    "decoded_frames": 791,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     29,
+     172
+    ],
+    [
+     181,
+     210
+    ],
+    [
+     261,
+     376
+    ],
+    [
+     418,
+     477
+    ],
+    [
+     516,
+     613
+    ],
+    [
+     651,
+     690
+    ],
+    [
+     719,
+     789
+    ],
+    [
+     834,
+     983
+    ],
+    [
+     1040,
+     1130
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      1
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      1
+     ],
+     [
+      0
+     ],
+     [
+      -1
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     -1,
+     1
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      1
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      1
+     ],
+     [
+      0
+     ],
+     [
+      -1
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     -1,
+     1
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "60000/1001"
+   },
+   "seed": 2,
+   "segments": 9,
+   "export_seconds": 1.18,
+   "probed_fps": 59.94005994005994
+  },
+  {
+   "rate": "60",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 797,
+    "decoded_frames": 797,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     26,
+     144
+    ],
+    [
+     173,
+     225
+    ],
+    [
+     259,
+     330
+    ],
+    [
+     378,
+     436
+    ],
+    [
+     468,
+     563
+    ],
+    [
+     618,
+     703
+    ],
+    [
+     724,
+     842
+    ],
+    [
+     882,
+     933
+    ],
+    [
+     987,
+     1136
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "60"
+   },
+   "seed": 0,
+   "segments": 9,
+   "export_seconds": 1.19,
+   "probed_fps": 60.0
+  },
+  {
+   "rate": "60",
+   "clips": 10,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 774,
+    "decoded_frames": 774,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     9,
+     139
+    ],
+    [
+     186,
+     238
+    ],
+    [
+     271,
+     348
+    ],
+    [
+     389,
+     512
+    ],
+    [
+     522,
+     544
+    ],
+    [
+     596,
+     670
+    ],
+    [
+     718,
+     736
+    ],
+    [
+     766,
+     879
+    ],
+    [
+     897,
+     1040
+    ],
+    [
+     1095,
+     1117
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "60"
+   },
+   "seed": 1,
+   "segments": 10,
+   "export_seconds": 1.16,
+   "probed_fps": 60.0
+  },
+  {
+   "rate": "60",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 791,
+    "decoded_frames": 791,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     29,
+     172
+    ],
+    [
+     181,
+     210
+    ],
+    [
+     261,
+     376
+    ],
+    [
+     418,
+     477
+    ],
+    [
+     516,
+     614
+    ],
+    [
+     652,
+     690
+    ],
+    [
+     720,
+     790
+    ],
+    [
+     835,
+     984
+    ],
+    [
+     1041,
+     1131
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "60"
+   },
+   "seed": 2,
+   "segments": 9,
+   "export_seconds": 1.18,
+   "probed_fps": 60.0
+  },
+  {
+   "rate": "25",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 333,
+    "decoded_frames": 333,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     11,
+     60
+    ],
+    [
+     72,
+     94
+    ],
+    [
+     108,
+     138
+    ],
+    [
+     158,
+     182
+    ],
+    [
+     195,
+     235
+    ],
+    [
+     258,
+     293
+    ],
+    [
+     302,
+     351
+    ],
+    [
+     367,
+     389
+    ],
+    [
+     411,
+     473
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    2,
+    2
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "25",
+    "channels": 2
+   },
+   "seed": 0,
+   "segments": 9,
+   "export_seconds": 0.75,
+   "probed_fps": 25.0
+  },
+  {
+   "rate": "25",
+   "clips": 10,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 321,
+    "decoded_frames": 321,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     4,
+     58
+    ],
+    [
+     78,
+     99
+    ],
+    [
+     113,
+     145
+    ],
+    [
+     162,
+     213
+    ],
+    [
+     218,
+     227
+    ],
+    [
+     248,
+     279
+    ],
+    [
+     299,
+     307
+    ],
+    [
+     319,
+     366
+    ],
+    [
+     374,
+     433
+    ],
+    [
+     456,
+     465
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    2,
+    2
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "25",
+    "channels": 2
+   },
+   "seed": 1,
+   "segments": 10,
+   "export_seconds": 0.76,
+   "probed_fps": 25.0
+  },
+  {
+   "rate": "25",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 331,
+    "decoded_frames": 331,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     12,
+     72
+    ],
+    [
+     75,
+     88
+    ],
+    [
+     109,
+     157
+    ],
+    [
+     174,
+     199
+    ],
+    [
+     215,
+     256
+    ],
+    [
+     272,
+     288
+    ],
+    [
+     300,
+     329
+    ],
+    [
+     348,
+     410
+    ],
+    [
+     434,
+     471
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    2,
+    2
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "25",
+    "channels": 2
+   },
+   "seed": 2,
+   "segments": 9,
+   "export_seconds": 0.85,
+   "probed_fps": 25.0
+  },
+  {
+   "rate": "25",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 333,
+    "decoded_frames": 333,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     11,
+     60
+    ],
+    [
+     72,
+     94
+    ],
+    [
+     108,
+     138
+    ],
+    [
+     158,
+     182
+    ],
+    [
+     195,
+     235
+    ],
+    [
+     258,
+     293
+    ],
+    [
+     302,
+     351
+    ],
+    [
+     367,
+     389
+    ],
+    [
+     411,
+     473
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    44100,
+    44100
+   ],
+   "variant": {
+    "rate": "25",
+    "sample_rate": 44100
+   },
+   "seed": 0,
+   "segments": 9,
+   "export_seconds": 0.67,
+   "probed_fps": 25.0
+  },
+  {
+   "rate": "25",
+   "clips": 10,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 321,
+    "decoded_frames": 321,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     4,
+     58
+    ],
+    [
+     78,
+     99
+    ],
+    [
+     113,
+     145
+    ],
+    [
+     162,
+     213
+    ],
+    [
+     218,
+     227
+    ],
+    [
+     248,
+     279
+    ],
+    [
+     299,
+     307
+    ],
+    [
+     319,
+     366
+    ],
+    [
+     374,
+     433
+    ],
+    [
+     456,
+     465
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    44100,
+    44100
+   ],
+   "variant": {
+    "rate": "25",
+    "sample_rate": 44100
+   },
+   "seed": 1,
+   "segments": 10,
+   "export_seconds": 0.64,
+   "probed_fps": 25.0
+  },
+  {
+   "rate": "25",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 331,
+    "decoded_frames": 331,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     12,
+     72
+    ],
+    [
+     75,
+     88
+    ],
+    [
+     109,
+     157
+    ],
+    [
+     174,
+     199
+    ],
+    [
+     215,
+     256
+    ],
+    [
+     272,
+     288
+    ],
+    [
+     300,
+     329
+    ],
+    [
+     348,
+     410
+    ],
+    [
+     434,
+     471
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    44100,
+    44100
+   ],
+   "variant": {
+    "rate": "25",
+    "sample_rate": 44100
+   },
+   "seed": 2,
+   "segments": 9,
+   "export_seconds": 0.68,
+   "probed_fps": 25.0
+  },
+  {
+   "rate": "25",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 333,
+    "decoded_frames": 333,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     11,
+     60
+    ],
+    [
+     72,
+     94
+    ],
+    [
+     108,
+     138
+    ],
+    [
+     158,
+     182
+    ],
+    [
+     195,
+     235
+    ],
+    [
+     258,
+     293
+    ],
+    [
+     302,
+     351
+    ],
+    [
+     367,
+     389
+    ],
+    [
+     411,
+     473
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "25",
+    "audio_delay": 0.1
+   },
+   "seed": 0,
+   "segments": 9,
+   "export_seconds": 0.66,
+   "probed_fps": 25.0
+  },
+  {
+   "rate": "25",
+   "clips": 10,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 321,
+    "decoded_frames": 321,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     4,
+     58
+    ],
+    [
+     78,
+     99
+    ],
+    [
+     113,
+     145
+    ],
+    [
+     162,
+     213
+    ],
+    [
+     218,
+     227
+    ],
+    [
+     248,
+     279
+    ],
+    [
+     299,
+     307
+    ],
+    [
+     319,
+     366
+    ],
+    [
+     374,
+     433
+    ],
+    [
+     456,
+     465
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "25",
+    "audio_delay": 0.1
+   },
+   "seed": 1,
+   "segments": 10,
+   "export_seconds": 0.65,
+   "probed_fps": 25.0
+  },
+  {
+   "rate": "25",
+   "clips": 9,
+   "structure_problems": [],
+   "source_unreadable": 0,
+   "source_misnumbered": 0,
+   "frames": {
+    "expected_frames": 331,
+    "decoded_frames": 331,
+    "unreadable": 0,
+    "mismatched": 0,
+    "mismatch_offsets": [],
+    "first_mismatches": [],
+    "off_grid": 0
+   },
+   "shown_clips": [
+    [
+     12,
+     72
+    ],
+    [
+     75,
+     88
+    ],
+    [
+     109,
+     157
+    ],
+    [
+     174,
+     199
+    ],
+    [
+     215,
+     256
+    ],
+    [
+     272,
+     288
+    ],
+    [
+     300,
+     329
+    ],
+    [
+     348,
+     410
+    ],
+    [
+     434,
+     471
+    ]
+   ],
+   "repeated_frames": 0,
+   "boundary_offsets": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "audio_vs_xml": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "audio_vs_picture": {
+    "per_clip": [
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "range": [
+     0,
+     0
+    ],
+    "not_found": 0
+   },
+   "channels": [
+    1,
+    1
+   ],
+   "sample_rates": [
+    48000,
+    48000
+   ],
+   "variant": {
+    "rate": "25",
+    "audio_delay": 0.1
+   },
+   "seed": 2,
+   "segments": 9,
+   "export_seconds": 0.64,
+   "probed_fps": 25.0
+  }
+ ]
+}

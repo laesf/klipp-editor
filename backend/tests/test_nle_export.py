@@ -1,32 +1,25 @@
 import xml.etree.ElementTree as ET
+from fractions import Fraction
 
 import pytest
 
 from nle_export import export_premiere_xml
+from timeline import Clip
 
 
-def timeline_segment(source_start, source_end, timeline_start):
-    duration = source_end - source_start
-    return {
-        "master_start": source_start,
-        "master_end": source_end,
-        "timeline_start": timeline_start,
-        "timeline_end": timeline_start + duration,
-    }
-
-
-def export(tmp_path, segments, fps=30.0, **options):
+def export(tmp_path, clips, rate=Fraction(30), **options):
     source = tmp_path / "clip.mp4"
     source.touch()
     output = tmp_path / "sequence.xml"
-    export_premiere_xml("Klipp Sequence", str(source), fps, segments, str(output), **options)
+    settings = {"width": 1920, "height": 1080, "frame_count": 300, "channels": 2, "sample_rate": 48000, **options}
+    export_premiere_xml("Klipp Sequence", str(source), rate, clips, str(output), **settings)
     return ET.parse(output).getroot(), source
 
 
 def test_writes_linked_video_and_audio_clips_in_frames(tmp_path):
-    segments = [timeline_segment(1.0, 2.0, 0.0), timeline_segment(3.5, 5.0, 1.0)]
+    clips = [Clip(30, 60, 0), Clip(105, 150, 30)]
 
-    root, source = export(tmp_path, segments, width=1280, height=720, duration=10.0)
+    root, source = export(tmp_path, clips, width=1280, height=720, channels=1, sample_rate=44100)
 
     sequence = root.find("sequence")
     assert sequence.findtext("duration") == "75"
@@ -43,32 +36,38 @@ def test_writes_linked_video_and_audio_clips_in_frames(tmp_path):
     assert source_file.findtext("pathurl") == source.resolve().as_uri()
     assert source_file.findtext("duration") == "300"
     assert source_file.findtext("media/video/samplecharacteristics/width") == "1280"
+    assert source_file.findtext("media/audio/channelcount") == "1"
+    assert source_file.findtext("media/audio/samplecharacteristics/samplerate") == "44100"
     assert video_clips[1].find("file").attrib == {"id": "klipp-source"}
     assert len(video_clips[1].find("file")) == 0
 
 
 @pytest.mark.parametrize(
-    ("fps", "timebase", "ntsc"),
-    [(29.97, "30", "TRUE"), (23.976, "24", "TRUE"), (25.0, "25", "FALSE"), (60.0, "60", "FALSE")],
+    ("rate", "timebase", "ntsc"),
+    [
+        (Fraction(30000, 1001), "30", "TRUE"),
+        (Fraction(24000, 1001), "24", "TRUE"),
+        (Fraction(60000, 1001), "60", "TRUE"),
+        (Fraction(25), "25", "FALSE"),
+        (Fraction(60), "60", "FALSE"),
+    ],
 )
-def test_marks_ntsc_frame_rates(tmp_path, fps, timebase, ntsc):
-    root, _ = export(tmp_path, [timeline_segment(0.0, 1.0, 0.0)], fps=fps)
+def test_marks_ntsc_frame_rates(tmp_path, rate, timebase, ntsc):
+    root, _ = export(tmp_path, [Clip(0, 30, 0)], rate=rate)
 
-    rate = root.find("sequence/rate")
-    assert (rate.findtext("timebase"), rate.findtext("ntsc")) == (timebase, ntsc)
+    rate_element = root.find("sequence/rate")
+    assert (rate_element.findtext("timebase"), rate_element.findtext("ntsc")) == (timebase, ntsc)
 
 
 def test_omits_audio_tracks_for_silent_sources(tmp_path):
-    root, _ = export(tmp_path, [timeline_segment(0.0, 1.0, 0.0)], has_audio=False)
+    root, _ = export(tmp_path, [Clip(0, 30, 0)], channels=0, sample_rate=0)
 
     assert root.find("sequence/media/audio") is None
     assert root.find("sequence/media/video/track/clipitem/file/media/audio") is None
 
 
-def test_rejects_empty_or_zero_length_timelines(tmp_path):
+def test_rejects_empty_timelines_and_missing_frame_rates(tmp_path):
     with pytest.raises(ValueError):
         export(tmp_path, [])
     with pytest.raises(ValueError):
-        export(tmp_path, [timeline_segment(1.0, 1.01, 0.0)])
-    with pytest.raises(ValueError):
-        export(tmp_path, [timeline_segment(0.0, 1.0, 0.0)], fps=0)
+        export(tmp_path, [Clip(0, 30, 0)], rate=Fraction(0))
