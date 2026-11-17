@@ -1,5 +1,6 @@
 import errno
 import os
+import sys
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -457,7 +458,7 @@ def test_a_full_disk_is_not_retried_with_the_software_encoder(monkeypatch, tmp_p
 )
 def test_without_libx264_a_failed_render_retries_with_the_system_software_encoder(monkeypatch, tmp_path, system, software):
     # Klipp's LGPL FFmpeg has no libx264.
-    monkeypatch.setattr(server, "_available_encoders", lambda: "h264_videotoolbox h264_nvenc h264_mf aac")
+    monkeypatch.setattr(server, "_encoder_works", lambda codec, *options: codec in ("h264_videotoolbox", "h264_nvenc", "h264_mf"))
     monkeypatch.setattr(server.platform, "system", lambda: system)
     attempts = []
 
@@ -563,3 +564,40 @@ def test_the_same_video_queued_twice_is_transcribed_once(client, transcript, sam
 
     assert first_result[0].json() == second_result[0].json()
     assert model.calls == 1
+
+
+def test_a_compiled_in_encoder_without_its_hardware_is_skipped(monkeypatch):
+    # The Windows CI runner has NVENC in FFmpeg but no NVIDIA driver.
+    monkeypatch.setattr(server.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(server, "_encoder_works", lambda codec, *options: codec in ("h264_qsv", "h264_mf"))
+    assert server.detect_hardware_config()["codec"] == "h264_qsv"
+
+    monkeypatch.setattr(server, "_encoder_works", lambda codec, *options: False)
+    assert server.detect_hardware_config()["codec"] == "libopenh264"
+
+
+def test_encoders_are_probed_on_this_machine():
+    assert server._encoder_works("libx264")  # development FFmpeg
+    assert not server._encoder_works("no_such_encoder")
+
+
+def silent_ffmpeg():
+    # Stands in for an encoder that hangs without printing anything.
+    return [sys.executable, "-c", "import time; time.sleep(30)"]
+
+
+def test_an_ffmpeg_that_stops_moving_is_stopped(tmp_path):
+    server._this_job.job = server._Job("")
+    started = time.monotonic()
+    with pytest.raises(server.RenderFailed, match="no progress"):
+        server._run_ffmpeg(silent_ffmpeg(), tmp_path / "out.mov", 1.0, lambda fraction: None, stall_after=1)
+    assert time.monotonic() - started < 5
+
+
+def test_a_silent_ffmpeg_can_still_be_cancelled(tmp_path):
+    job = server._this_job.job = server._Job("")
+    threading.Timer(0.5, job.cancel.set).start()
+    started = time.monotonic()
+    with pytest.raises(server.JobCancelled):
+        server._run_ffmpeg(silent_ffmpeg(), tmp_path / "out.mov", 1.0, lambda fraction: None, stall_after=60)
+    assert time.monotonic() - started < 5

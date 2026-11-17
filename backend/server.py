@@ -5,12 +5,14 @@ import functools
 import gc
 import os
 import platform
+import queue
 import secrets
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import traceback
 from collections import OrderedDict
 from fractions import Fraction
@@ -363,18 +365,25 @@ def ffmpeg_executable() -> str:
 
 
 @functools.cache
-def _available_encoders() -> str:
+def _encoder_works(codec: str, *options: str) -> bool:
+    """Encode half a second of a test picture with ``codec``.
+
+    Being compiled into FFmpeg says nothing about the machine: NVENC needs an
+    NVIDIA driver, and on a CI runner without a GPU Media Foundation once
+    hung for two minutes without a line of output.
+    """
     try:
         return subprocess.run(
-            [ffmpeg_executable(), "-hide_banner", "-encoders"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=5,
+            [ffmpeg_executable(), "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+             "-i", "color=size=320x240:rate=30:duration=0.5", "-c:v", codec, *options,
+             "-pix_fmt", "yuv420p", "-f", "null", "-"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=20,
             check=False,
-        ).stdout
+        ).returncode == 0
     except (OSError, subprocess.SubprocessError):
-        return ""
+        return False
 
 
 def _bitrate(width: int, height: int, fps: float) -> str:
@@ -388,38 +397,25 @@ def _software_encoder_config(bitrate: str) -> dict:
 
     Development builds have libx264. The LGPL build Klipp ships has none, so
     it asks the system: VideoToolbox may fall back to Apple's software
-    encoder, and Media Foundation has one on every Windows but the N editions.
+    encoder, and Media Foundation has one on every Windows but the N editions,
+    which are left with OpenH264.
     """
     common = ["-pix_fmt", "yuv420p", "-movflags", "+faststart"]
-    if "libx264" in _available_encoders() or platform.system() not in ("Darwin", "Windows"):
-        return {"codec": "libx264", "preset": "medium", "ffmpeg_params": ["-crf", "18", *common]}
-    if platform.system() == "Darwin":
+    if platform.system() == "Darwin" and not _encoder_works("libx264"):
         return {"codec": "h264_videotoolbox", "bitrate": bitrate, "ffmpeg_params": ["-allow_sw", "1", *common]}
-    return {"codec": "h264_mf", "bitrate": bitrate, "ffmpeg_params": common}
+    if platform.system() == "Windows" and not _encoder_works("libx264"):
+        codec = "h264_mf" if _encoder_works("h264_mf", "-b:v", "1M") else "libopenh264"
+        return {"codec": codec, "bitrate": bitrate, "ffmpeg_params": common}
+    return {"codec": "libx264", "preset": "medium", "ffmpeg_params": ["-crf", "18", *common]}
 
 
 def detect_hardware_config(width: int = 1920, height: int = 1080, fps: float = 30.0) -> dict:
-    """Choose an encoder present in the bundled FFmpeg; rendering has a CPU fallback."""
+    """Choose a hardware encoder that works on this machine; rendering has a CPU fallback."""
     bitrate = _bitrate(width, height, fps)
-    encoders = _available_encoders()
-    candidates = []
-    if platform.system() == "Darwin":
-        candidates.append(("h264_videotoolbox", {"bitrate": bitrate}))
-    if platform.system() == "Windows":
-        candidates.extend(
-            [
-                ("h264_nvenc", {"bitrate": bitrate}),
-                ("h264_amf", {"bitrate": bitrate}),
-                ("h264_qsv", {"bitrate": bitrate}),
-            ]
-        )
-    for codec, options in candidates:
-        if codec in encoders:
-            return {
-                "codec": codec,
-                **options,
-                "ffmpeg_params": ["-pix_fmt", "yuv420p", "-movflags", "+faststart"],
-            }
+    candidates = {"Darwin": ["h264_videotoolbox"], "Windows": ["h264_nvenc", "h264_amf", "h264_qsv"]}
+    for codec in candidates.get(platform.system(), []):
+        if _encoder_works(codec, "-b:v", "1M"):
+            return {"codec": codec, "bitrate": bitrate, "ffmpeg_params": ["-pix_fmt", "yuv420p", "-movflags", "+faststart"]}
     return _software_encoder_config(bitrate)
 
 
@@ -544,8 +540,12 @@ def _failure(action: str, exc: Exception) -> HTTPException:
     return HTTPException(status_code=500, detail=detail)
 
 
-def _run_ffmpeg(command: list[str], output_path: Path, duration: float, on_progress) -> None:
-    """Run FFmpeg, reporting progress as a fraction of ``duration`` seconds of output."""
+def _run_ffmpeg(command: list[str], output_path: Path, duration: float, on_progress, *, stall_after: float) -> None:
+    """Run FFmpeg, reporting progress as a fraction of ``duration`` seconds of output.
+
+    FFmpeg is stopped when its output has not moved for ``stall_after``
+    seconds: an encoder can hang without exiting or printing an error.
+    """
     command = [*command, "-stats_period", "0.5", "-progress", "pipe:1", "-nostats", str(output_path)]
     with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as error_log:
         process = subprocess.Popen(
@@ -557,19 +557,36 @@ def _run_ffmpeg(command: list[str], output_path: Path, duration: float, on_progr
             errors="replace",
             bufsize=1,
         )
-        try:
+        lines: queue.Queue[str | None] = queue.Queue()
+
+        def read() -> None:
             assert process.stdout is not None
             for line in process.stdout:
-                if _job().cancel.is_set():
-                    raise JobCancelled
+                lines.put(line)
+            lines.put(None)
+
+        threading.Thread(target=read, daemon=True).start()
+        try:
+            position, moved = None, time.monotonic()
+            while True:
+                _raise_if_cancelled()
+                try:
+                    line = lines.get(timeout=0.5)
+                except queue.Empty:
+                    line = ""
+                if line is None:
+                    break
                 key, separator, value = line.strip().partition("=")
-                if separator and key == "out_time_ms":
+                if separator and key == "out_time_ms" and value != position:
+                    position, moved = value, time.monotonic()
                     try:
                         on_progress(int(value) / (duration * 1_000_000))
                     except (ValueError, ZeroDivisionError):
                         pass
                 elif separator and key == "progress" and value == "end":
                     on_progress(1.0)
+                if time.monotonic() - moved > stall_after:
+                    raise RenderFailed(f"FFmpeg made no progress for {stall_after:.0f} s.")
             return_code = process.wait()
         except BaseException:
             process.kill()
@@ -691,7 +708,9 @@ def _render_chunk(
         command.extend(encoder.get("ffmpeg_params", []))
         command.extend(["-c:a", "pcm_s16le", "-r", str(rate), "-fps_mode", "cfr", "-threads", str(threads)])
         chunk_duration = float((clips[-1].end - clips[0].start) / rate)
-        _run_ffmpeg(command, output_path, chunk_duration, on_progress)
+        # Clips cut out of the chunk are still decoded without any output, so
+        # the whole window may pass before the output moves.
+        _run_ffmpeg(command, output_path, chunk_duration, on_progress, stall_after=60 + float(window_end - window_start))
     finally:
         if filter_path is not None:
             filter_path.unlink(missing_ok=True)
@@ -777,7 +796,10 @@ def _run_ffmpeg_render(
             "-movflags",
             "+faststart",
         ]
-        _run_ffmpeg(command, output_path, output_duration, lambda fraction: on_progress(0.97 + 0.03 * fraction))
+        _run_ffmpeg(
+            command, output_path, output_duration, lambda fraction: on_progress(0.97 + 0.03 * fraction),
+            stall_after=60 + output_duration,
+        )
 
 
 def _render_with_fallback(
