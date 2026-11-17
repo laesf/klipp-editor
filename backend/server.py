@@ -808,6 +808,7 @@ def _render_with_fallback(
         on_progress=on_progress,
     )
     try:
+        print(f"Rendering with {encoder['codec']}", file=sys.stderr, flush=True)
         _run_ffmpeg_render(ffmpeg_exe, source_path, output_path, clips, zooms, encoder=encoder, **options)
     except JobCancelled:
         raise
@@ -817,6 +818,7 @@ def _render_with_fallback(
         if encoder == software or _out_of_space(exc):
             raise
         output_path.unlink(missing_ok=True)
+        print(f"{encoder['codec']} failed, rendering with {software['codec']}: {exc}", file=sys.stderr, flush=True)
         _run_ffmpeg_render(ffmpeg_exe, source_path, output_path, clips, zooms, encoder=software, **options)
 
 

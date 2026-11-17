@@ -11,6 +11,7 @@ transcribe, so it needs no model and no network.
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,18 @@ def call(path: str, body: dict | None = None) -> tuple[int, dict]:
 
 
 def main() -> int:
+    bundled = EXECUTABLE.parent / "_internal" / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+    license_text = " ".join(subprocess.run([str(bundled), "-hide_banner", "-L"], capture_output=True, text=True, check=True).stdout.split())
+    assert "GNU Lesser General Public License" in license_text, license_text
+    print("bundled ffmpeg: LGPL", re.search(r"either version ([\d.]+) of the License", license_text).group(1))
+    # Every copy of libavutil states the license its FFmpeg was configured with.
+    licenses = {
+        re.search(rb"libavutil license: ([^\0]+)", path.read_bytes()).group(1).decode()
+        for path in EXECUTABLE.parent.rglob("*avutil*")
+        if path.suffix in (".dylib", ".dll")
+    }
+    assert licenses and all(license.startswith("LGPL") for license in licenses), licenses
+    print("libavutil:", sorted(licenses))
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
         source = folder / "source.mp4"
