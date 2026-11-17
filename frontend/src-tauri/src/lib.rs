@@ -86,7 +86,18 @@ fn backend_command(app: &AppHandle) -> tauri::Result<Command> {
 fn open_backend_log(app: &AppHandle) -> Option<File> {
     let directory = app.path().app_log_dir().ok()?;
     std::fs::create_dir_all(&directory).ok()?;
-    File::create(directory.join("backend.log")).ok()
+    let path = directory.join("backend.log");
+    // Users reopen the app before reporting a problem: keep the run that had it.
+    let _ = std::fs::rename(&path, directory.join("backend.previous.log"));
+    let mut log = File::create(path).ok()?;
+    let _ = writeln!(
+        log,
+        "Klipp {} on {} {}",
+        app.package_info().version,
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    Some(log)
 }
 
 fn log_backend(log: &mut Option<File>, line: &str) {

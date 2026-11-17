@@ -15,10 +15,13 @@
         "title": "Klipp",
         "width": 1440,
         "height": 900,
+        "minWidth": 1024,
+        "minHeight": 680,
         "resizable": true
       }
     ],
     "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: asset: http://asset.localhost; media-src 'self' asset: http://asset.localhost; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       "assetProtocol": {
         "enable": true,
         "scope": []
@@ -28,6 +31,10 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "category": "Video",
+    "macOS": {
+      "minimumSystemVersion": "14.0"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

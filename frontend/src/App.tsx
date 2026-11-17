@@ -55,6 +55,13 @@ const samePath = (first: string, second: string) =>
 // the bundled Python runtime.
 const BACKEND_START_TIMEOUT_MS = 60_000;
 
+// By the Fetch standard, fetch rejects with a TypeError only on a network
+// error, as when the engine has stopped; HTTP errors arrive as responses.
+const jobErrorText = (err: unknown) =>
+  err instanceof TypeError
+    ? "Il motore video non risponde più. Riavvia Klipp e riprova."
+    : (err as Error).message;
+
 const EDITING_STYLES: Record<Exclude<EditingStyle, "custom">, {
   label: string;
   description: string;
@@ -381,7 +388,7 @@ export default function App() {
       setVideoDuration(0);
       setCurrentTime(0);
     } catch (err) {
-      if (!cancelRequested.current) setErrorMsg((err as Error).message);
+      if (!cancelRequested.current) setErrorMsg(jobErrorText(err));
       setAppStep(analyzedSegments ? "editor" : "upload");
     }
   };
@@ -422,7 +429,7 @@ export default function App() {
       setVideoDuration(0);
       setCurrentTime(0);
     } catch (err) {
-      if (!cancelRequested.current) alert((err as Error).message);
+      if (!cancelRequested.current) alert(jobErrorText(err));
       setAppStep("editor");
     }
   };
