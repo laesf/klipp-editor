@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import BatchQueue, { type BatchSettings } from "./BatchQueue";
 
 interface BackendConnection {
   port: number;
@@ -59,7 +60,7 @@ const BACKEND_START_TIMEOUT_MS = 60_000;
 // error, as when the engine has stopped; HTTP errors arrive as responses.
 const jobErrorText = (err: unknown) =>
   err instanceof TypeError
-    ? "Il motore video non risponde più. Riavvia Klipp e riprova."
+    ? "Il motore video non risponde più. Riavvialo e riprova."
     : (err as Error).message;
 
 const EDITING_STYLES: Record<Exclude<EditingStyle, "custom">, {
@@ -110,7 +111,9 @@ export default function App() {
   const [modelSize, setModelSize] = useState("base");
 
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
-  const [appStep, setAppStep] = useState<"upload" | "processing" | "editor">(
+  const [batchFiles, setBatchFiles] = useState<string[]>([]);
+  const [batch, setBatch] = useState<{ folder: string; settings: BatchSettings } | null>(null);
+  const [appStep, setAppStep] = useState<"upload" | "processing" | "editor" | "batch">(
     "upload",
   );
   const [segments, setSegments] = useState<Segment[]>([]);
@@ -124,6 +127,7 @@ export default function App() {
   const [backendError, setBackendError] = useState<string | null>(null);
   const [isTranscriptVisible, setIsTranscriptVisible] = useState(true);
   const [isCancelling, setIsCancelling] = useState(false);
+  const [engineRun, setEngineRun] = useState(0);
   const cancelRequested = useRef(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -192,7 +196,18 @@ export default function App() {
       stopped = true;
       void unlisten.then((stop) => stop());
     };
-  }, []);
+  }, [engineRun]);
+
+  const restartEngine = async () => {
+    try {
+      await invoke("restart_backend");
+      setBackendError(null);
+      setRenderStatus("Avvio del motore locale…");
+      setEngineRun((run) => run + 1);
+    } catch (error) {
+      setBackendError(String(error));
+    }
+  };
 
   useEffect(() => {
     let interval: ReturnType<typeof setInterval> | undefined;
@@ -248,17 +263,27 @@ export default function App() {
   const premiereProblem = exportFormat === "premiere" ? mediaCheck?.premiere_problem ?? null : null;
   // Reviewing is still worth it when Premiere cannot take the file: the
   // format can be switched to MP4 before exporting.
-  const canStart = Boolean(selectedFile && backendConnection) && !inspecting && !(premiereProblem && !reviewCuts);
+  const canStart = batchFiles.length > 1
+    ? Boolean(backendConnection)
+    : Boolean(selectedFile && backendConnection) && !inspecting && !(premiereProblem && !reviewCuts);
 
   const handleSelectFile = async () => {
     try {
       const selected = await open({
-        multiple: false,
-        title: "Seleziona un video per Klipp",
+        multiple: true,
+        title: "Seleziona uno o più video per Klipp",
         filters: [{ name: "Video", extensions: ["mp4", "mov", "mkv"] }],
       });
-      const selectedPath = Array.isArray(selected) ? selected[0] : selected;
+      const paths = selected ?? [];
+      if (paths.length > 1) {
+        setBatchFiles(paths);
+        setSelectedFile(null);
+        setErrorMsg(null);
+        return;
+      }
+      const selectedPath = paths[0];
       if (selectedPath) {
+        setBatchFiles([]);
         await invoke("allow_media_file", { path: selectedPath });
         setSelectedFile(selectedPath);
         setSegments([]);
@@ -313,7 +338,35 @@ export default function App() {
     apply_zoom: exportFormat === "mp4" && smartZoom,
   });
 
+  // Several videos go straight to a folder: reviewing each one would make a
+  // batch as slow as doing them one by one.
+  const handleStartBatch = async () => {
+    try {
+      const folder = await open({ directory: true, title: "Scegli la cartella in cui salvare i montaggi" });
+      if (typeof folder !== "string") return;
+      setBatch({
+        folder,
+        settings: {
+          analyze: { language, model_size: modelSize, remove_fillers: removeFillers, max_pause: pauseSlider, pre_pad: prePad, post_pad: postPad },
+          export: exportOptions(),
+          extension: EXPORT_FORMATS[exportFormat].extension,
+        },
+      });
+      setErrorMsg(null);
+      setAppStep("batch");
+    } catch (err) {
+      setErrorMsg((err as Error).message || "Non riesco ad aprire la finestra di selezione.");
+    }
+  };
+
+  const closeBatch = () => {
+    setBatch(null);
+    setBatchFiles([]);
+    setAppStep("upload");
+  };
+
   const handleStartIA = async () => {
+    if (batchFiles.length > 1) return handleStartBatch();
     if (!selectedFile || !backendConnection) return;
     let analyzedSegments: Segment[] | null = null;
     let exportPath: string | null = null;
@@ -483,7 +536,7 @@ export default function App() {
   return (
     <div className="flex h-screen w-screen bg-bg-base text-text-primary font-sans antialiased overflow-hidden">
       {/* Settings sidebar */}
-      {appStep !== "editor" && (
+      {(appStep === "upload" || appStep === "processing") && (
         <aside className="w-[340px] bg-bg-elevated/80 backdrop-blur-xl shadow-2xl p-8 flex flex-col justify-between h-full shrink-0 z-10">
           <div className="space-y-8 overflow-y-auto pr-2 pb-4">
             <div>
@@ -524,11 +577,16 @@ export default function App() {
                 type="checkbox"
                 checked={reviewCuts}
                 onChange={(event) => setReviewCuts(event.target.checked)}
+                disabled={batchFiles.length > 1}
                 className="mt-0.5 accent-accent"
               />
               <span>
                 <span className="block font-semibold text-text-primary">Rivedi i tagli prima dell’export</span>
-                <span className="mt-1 block text-xs leading-relaxed text-text-secondary">Se disattivato, Klipp esporta direttamente dopo l’analisi.</span>
+                <span className="mt-1 block text-xs leading-relaxed text-text-secondary">
+                  {batchFiles.length > 1
+                    ? "Con più video Klipp salva i montaggi direttamente nella cartella che scegli."
+                    : "Se disattivato, Klipp esporta direttamente dopo l’analisi."}
+                </span>
               </span>
             </label>
 
@@ -748,9 +806,11 @@ export default function App() {
                   🎬
                 </div>
                 <h3 className="text-2xl font-bold text-text-primary mb-2">
-                  {selectedFile
-                    ? selectedFile.split(/[\\/]/).pop()
-                    : "Importa la tua clip video"}
+                  {batchFiles.length > 1
+                    ? `${batchFiles.length} video selezionati`
+                    : selectedFile
+                      ? selectedFile.split(/[\\/]/).pop()
+                      : "Importa uno o più video"}
                 </h3>
                 <p className="text-sm text-text-secondary font-medium">
                   clicca in questo riquadro per{" "}
@@ -777,14 +837,21 @@ export default function App() {
                 >
                   {!backendConnection
                     ? "Avvio motore…"
-                    : inspecting
+                    : batchFiles.length > 1
+                      ? `Elabora ${batchFiles.length} video`
+                      : inspecting
                       ? "Controllo del video…"
                       : reviewCuts
                       ? "Analizza il video"
                       : exportFormat === "premiere" ? "Crea la sequenza per Premiere" : "Crea il video montato"}
                 </button>
                 {backendError && (
-                  <p role="alert" className="mt-3 text-center text-sm text-danger">{backendError}</p>
+                  <div role="alert" className="mt-3 text-center text-sm text-danger">
+                    <p>{backendError}</p>
+                    <button type="button" onClick={restartEngine} className="mt-2 underline font-bold cursor-pointer">
+                      Riavvia il motore
+                    </button>
+                  </div>
                 )}
                 <p className="mt-3 text-center text-xs text-text-tertiary">
                   Scegli il percorso di salvataggio e Klipp farà il resto. La prima analisi scarica il modello vocale; video e audio restano sul tuo computer.
@@ -830,12 +897,29 @@ export default function App() {
             </div>
           )}
 
+          {appStep === "batch" && batch && (
+            <BatchQueue
+              connection={backendConnection}
+              files={batchFiles}
+              folder={batch.folder}
+              settings={batch.settings}
+              engineError={backendError}
+              onRestartEngine={restartEngine}
+              onClose={closeBatch}
+            />
+          )}
+
           {/* Step 3: cut review */}
           {appStep === "editor" && (
             <div className="w-full h-[75vh] flex bg-bg-elevated border border-border-glass rounded-3xl overflow-hidden animate-in fade-in slide-in-from-bottom-8 duration-500 shadow-2xl relative">
               {(backendError || errorMsg) && (
                 <div role="alert" className="absolute top-3 left-1/2 -translate-x-1/2 z-40 max-w-[90%] rounded-lg border border-danger bg-bg-base px-4 py-2 text-sm text-danger shadow-xl">
                   {backendError || errorMsg}
+                  {backendError && (
+                    <button type="button" onClick={restartEngine} className="ml-3 underline font-bold cursor-pointer">
+                      Riavvia il motore
+                    </button>
+                  )}
                 </div>
               )}
               {/* Video preview */}

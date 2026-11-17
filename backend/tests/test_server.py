@@ -245,6 +245,46 @@ def test_analysis_can_be_cancelled(client, transcript, sample_video):
     assert client.post("/analyze", json=analyze_request(sample_video)).status_code == 200
 
 
+def test_an_export_clears_what_a_stopped_engine_left_behind(client, sample_video, tmp_path):
+    stale_render = tmp_path / ".klipp-render-old"
+    stale_render.mkdir()
+    (stale_render / "chunk-0000.mov").write_bytes(b"0" * 100)
+    stale_output = tmp_path / ".klipp-montaggio-old.mp4"
+    stale_output.write_bytes(b"0")
+    before = server._STARTED - 60
+    for path in (stale_render / "chunk-0000.mov", stale_render, stale_output):
+        os.utime(path, (before, before))
+    running = tmp_path / ".klipp-render-running"
+    running.mkdir()
+    (running / "chunk-0000.mov").write_bytes(b"0")
+    (tmp_path / ".klipp-notes").mkdir()
+    os.utime(tmp_path / ".klipp-notes", (before, before))
+    (tmp_path / ".klipp-notes" / "today.txt").write_text("written after the engine started")
+    (tmp_path / ".hidden.mp4").write_bytes(b"0")
+    os.utime(tmp_path / ".hidden.mp4", (before, before))
+
+    response = client.post("/export", json=export_request(sample_video, tmp_path / "montaggio.xml", [(0.5, 1.5)]))
+
+    assert response.status_code == 200, response.text
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        ".hidden.mp4", ".klipp-notes", ".klipp-render-running", "montaggio.xml",
+    ]
+
+
+@pytest.mark.parametrize("existing", ["montaggio.xml", "montaggio.srt"])
+def test_a_batch_export_does_not_replace_existing_files(client, sample_video, tmp_path, existing):
+    (tmp_path / existing).write_text("del montatore")
+    request = export_request(sample_video, tmp_path / "montaggio.xml", [(0.5, 1.5)], generate_srt=True, overwrite=False)
+
+    response = client.post("/export", json=request)
+
+    assert response.status_code == 409
+    assert existing in response.json()["detail"]
+    assert (tmp_path / existing).read_text() == "del montatore"
+    assert sorted(path.name for path in tmp_path.iterdir()) == [existing]
+    assert client.post("/export", json={**request, "overwrite": True}).status_code == 200
+
+
 def test_exports_the_selected_segments_with_subtitles_and_xml(client, sample_video, tmp_path):
     output = tmp_path / "montaggio.mp4"
     request = export_request(

@@ -186,6 +186,9 @@ class ExportRequest(BaseModel):
     generate_srt: bool
     generate_xml: bool
     apply_zoom: bool
+    # The save dialog asks before replacing a file; a batch saved straight
+    # into a folder has nobody to ask, so it refuses instead.
+    overwrite: bool = True
 
 
 def _input_video(path_value: str) -> Path:
@@ -195,6 +198,22 @@ def _input_video(path_value: str) -> Path:
     if not path.is_file():
         raise HTTPException(status_code=400, detail="Il file video non esiste o non è accessibile.")
     return path
+
+
+# Files that an earlier engine left behind are older than this one: anything
+# a running export writes is newer.
+_STARTED = time.time()
+
+
+def _remove_stale_temp(folder: Path) -> None:
+    """Delete what an engine stopped mid-export left in the folder."""
+    for path in folder.glob(".klipp-*"):
+        try:
+            files = [path, *path.rglob("*")] if path.is_dir() else [path]
+            if max(file.stat().st_mtime for file in files) < _STARTED:
+                shutil.rmtree(path) if path.is_dir() else path.unlink()
+        except OSError:
+            continue
 
 
 def _output_path(path_value: str, source: Path) -> Path:
@@ -851,6 +870,7 @@ def export_video(req: ExportRequest):
     try:
         source_path = _input_video(req.video_path)
         output_path = _output_path(req.export_path, source_path)
+        _remove_stale_temp(output_path.parent)
         render = output_path.suffix.lower() == ".mp4"
         selected = sorted((s for s in req.segments if s.selected), key=lambda s: (s.start, s.end))
         if not selected:
@@ -869,6 +889,13 @@ def export_video(req: ExportRequest):
             raise HTTPException(status_code=400, detail="Nessun segmento valido da esportare.")
         if (req.generate_xml or not render) and (problem := _premiere_problem(video)):
             raise HTTPException(status_code=422, detail=problem)
+        xml_path = output_path.with_name(f"{output_path.stem}_premiere.xml") if render else output_path
+        targets = [output_path, *[output_path.with_suffix(".srt")] * req.generate_srt, *[xml_path] * (render and req.generate_xml)]
+        if not req.overwrite and (existing := next((path for path in targets if path.exists()), None)):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Esiste già {existing.name} nella cartella scelta: Klipp non lo sovrascrive.",
+            )
         target_width = max(2, video.width - video.width % 2)
         target_height = max(2, video.height - video.height % 2)
         # Zoom in on a clip that follows a pause, to hide the jump in the picture.
@@ -882,7 +909,7 @@ def export_video(req: ExportRequest):
         # Write beside the target and only replace it after all requested files
         # have been generated successfully.
         def temp_output(suffix: str) -> Path:
-            fd, name = tempfile.mkstemp(prefix=f".{output_path.stem}-", suffix=suffix, dir=output_path.parent)
+            fd, name = tempfile.mkstemp(prefix=f".klipp-{output_path.stem}-", suffix=suffix, dir=output_path.parent)
             os.close(fd)
             path = Path(name)
             path.unlink(missing_ok=True)
@@ -937,7 +964,6 @@ def export_video(req: ExportRequest):
                 width=video.width, height=video.height, frame_count=_frame_count(video),
                 channels=video.channels, sample_rate=video.sample_rate,
             )
-            xml_path = output_path.with_name(f"{output_path.stem}_premiere.xml") if render else output_path
             outputs["premiere_xml"] = (xml_temp, xml_path)
 
         _set_job_state("Salvataggio file…", 0.98)

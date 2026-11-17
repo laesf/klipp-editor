@@ -10,14 +10,14 @@ use tauri_plugin_shell::{
 };
 use uuid::Uuid;
 
+#[derive(Default)]
 struct BackendState {
-    port: u16,
-    token: String,
+    connection: Mutex<Option<BackendConnection>>,
     child: Mutex<Option<CommandChild>>,
     failure: Mutex<Option<String>>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct BackendConnection {
     port: u16,
     token: String,
@@ -33,10 +33,29 @@ fn backend_connection(state: State<'_, BackendState>) -> Result<BackendConnectio
     {
         return Err(failure);
     }
-    Ok(BackendConnection {
-        port: state.port,
-        token: state.token.clone(),
-    })
+    state
+        .connection
+        .lock()
+        .ok()
+        .and_then(|connection| connection.clone())
+        .ok_or_else(|| "Il motore video non è disponibile.".into())
+}
+
+/// Starts a new engine after the previous one stopped, so a crash costs the
+/// current job instead of the whole session.
+#[tauri::command]
+fn restart_backend(app: AppHandle, state: State<'_, BackendState>) -> Result<(), String> {
+    if state.failure.lock().map_err(|e| e.to_string())?.is_none() {
+        return Ok(());
+    }
+    if let Some(child) = state.child.lock().map_err(|e| e.to_string())?.take() {
+        let _ = child.kill();
+    }
+    start_backend(&app);
+    match state.failure.lock().map_err(|e| e.to_string())?.clone() {
+        Some(failure) => Err(failure),
+        None => Ok(()),
+    }
 }
 
 #[tauri::command]
@@ -144,65 +163,68 @@ fn spawn_backend(
     Ok((port, events, child))
 }
 
+fn start_backend(app: &AppHandle) {
+    let state = app.state::<BackendState>();
+    let mut log = open_backend_log(app);
+    let token = Uuid::new_v4().to_string();
+    // A missing or broken engine must not close the app without a word: the
+    // window opens and says what happened.
+    let (port, mut events, child) = match spawn_backend(app, &token) {
+        Ok(spawned) => spawned,
+        Err(error) => {
+            log_backend(&mut log, &format!("failed to start: {error}"));
+            if let Ok(mut failure) = state.failure.lock() {
+                *failure = Some(
+                    "Il motore video non si è avviato. Riavvia Klipp; se il problema resta, reinstallalo."
+                        .into(),
+                );
+            }
+            return;
+        }
+    };
+    if let (Ok(mut connection), Ok(mut running), Ok(mut failure)) = (
+        state.connection.lock(),
+        state.child.lock(),
+        state.failure.lock(),
+    ) {
+        *connection = Some(BackendConnection { port, token });
+        *running = Some(child);
+        *failure = None;
+    }
+
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Some(event) = events.recv().await {
+            let line = match event {
+                CommandEvent::Stdout(bytes) | CommandEvent::Stderr(bytes) => {
+                    String::from_utf8_lossy(&bytes).trim_end().to_owned()
+                }
+                CommandEvent::Error(error) => format!("error: {error}"),
+                CommandEvent::Terminated(payload) => {
+                    record_backend_failure(&handle, "Il motore video si è arrestato.");
+                    format!("stopped with code {:?}", payload.code)
+                }
+                _ => continue,
+            };
+            log_backend(&mut log, &line);
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let mut log = open_backend_log(app.handle());
-            let token = Uuid::new_v4().to_string();
-            // A missing or broken engine must not close the app without a
-            // word: the window opens and says what happened.
-            let (port, mut events, child) = match spawn_backend(app.handle(), &token) {
-                Ok(spawned) => spawned,
-                Err(error) => {
-                    log_backend(&mut log, &format!("failed to start: {error}"));
-                    app.manage(BackendState {
-                        port: 0,
-                        token,
-                        child: Mutex::new(None),
-                        failure: Mutex::new(Some(
-                            "Il motore video non si è avviato. Riavvia Klipp; se il problema resta, reinstallalo."
-                                .into(),
-                        )),
-                    });
-                    return Ok(());
-                }
-            };
-
-            app.manage(BackendState {
-                port,
-                token,
-                child: Mutex::new(Some(child)),
-                failure: Mutex::new(None),
-            });
-
-            let handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                while let Some(event) = events.recv().await {
-                    let line = match event {
-                        CommandEvent::Stdout(bytes) | CommandEvent::Stderr(bytes) => {
-                            String::from_utf8_lossy(&bytes).trim_end().to_owned()
-                        }
-                        CommandEvent::Error(error) => format!("error: {error}"),
-                        CommandEvent::Terminated(payload) => {
-                            record_backend_failure(
-                                &handle,
-                                "Il motore video si è arrestato. Riavvia Klipp per continuare.",
-                            );
-                            format!("stopped with code {:?}", payload.code)
-                        }
-                        _ => continue,
-                    };
-                    log_backend(&mut log, &line);
-                }
-            });
+            app.manage(BackendState::default());
+            start_backend(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             backend_connection,
-            allow_media_file
+            allow_media_file,
+            restart_backend
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Klipp")
