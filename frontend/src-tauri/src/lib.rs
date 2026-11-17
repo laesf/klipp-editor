@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::{fs::File, io::Write, net::TcpListener, sync::Mutex};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{async_runtime::Receiver, AppHandle, Emitter, Manager, State};
 use tauri_plugin_shell::{
     process::{Command, CommandChild, CommandEvent},
     ShellExt,
@@ -89,6 +89,13 @@ fn open_backend_log(app: &AppHandle) -> Option<File> {
     File::create(directory.join("backend.log")).ok()
 }
 
+fn log_backend(log: &mut Option<File>, line: &str) {
+    eprintln!("Klipp backend: {line}");
+    if let Some(log) = log.as_mut() {
+        let _ = writeln!(log, "{line}");
+    }
+}
+
 fn record_backend_failure(app: &AppHandle, message: &str) {
     if let Some(state) = app.try_state::<BackendState>() {
         if let Ok(mut failure) = state.failure.lock() {
@@ -98,28 +105,60 @@ fn record_backend_failure(app: &AppHandle, message: &str) {
     let _ = app.emit("backend-terminated", message);
 }
 
+fn spawn_backend(
+    app: &AppHandle,
+    token: &str,
+) -> Result<(u16, Receiver<CommandEvent>, CommandChild), String> {
+    // Reserve an ephemeral loopback port instead of assuming port 8000 is
+    // free. The server binds only to localhost and also requires a one-run
+    // secret supplied by this native process.
+    let port = TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|listener| listener.local_addr())
+        .map_err(|error| format!("no free local port: {error}"))?
+        .port();
+    let model_dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|error| format!("no app data folder: {error}"))?
+        .join("models");
+    let (events, child) = backend_command(app)
+        .map_err(|error| error.to_string())?
+        .env("KLIPP_PORT", port.to_string())
+        .env("KLIPP_API_TOKEN", token)
+        .env("KLIPP_MODEL_DIR", model_dir)
+        // Lets the backend exit on its own if this process dies.
+        .env("KLIPP_EXIT_ON_STDIN_EOF", "1")
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    Ok((port, events, child))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            // Reserve an ephemeral loopback port instead of assuming port 8000
-            // is free. The server binds only to localhost and also requires a
-            // one-run secret supplied by this native process.
-            let listener = TcpListener::bind(("127.0.0.1", 0))?;
-            let port = listener.local_addr()?.port();
-            drop(listener);
+            let mut log = open_backend_log(app.handle());
             let token = Uuid::new_v4().to_string();
-            let model_dir = app.path().app_local_data_dir()?.join("models");
-
-            let (mut events, child) = backend_command(app.handle())?
-                .env("KLIPP_PORT", port.to_string())
-                .env("KLIPP_API_TOKEN", token.clone())
-                .env("KLIPP_MODEL_DIR", model_dir)
-                // Lets the backend exit on its own if this process dies.
-                .env("KLIPP_EXIT_ON_STDIN_EOF", "1")
-                .spawn()?;
+            // A missing or broken engine must not close the app without a
+            // word: the window opens and says what happened.
+            let (port, mut events, child) = match spawn_backend(app.handle(), &token) {
+                Ok(spawned) => spawned,
+                Err(error) => {
+                    log_backend(&mut log, &format!("failed to start: {error}"));
+                    app.manage(BackendState {
+                        port: 0,
+                        token,
+                        child: Mutex::new(None),
+                        failure: Mutex::new(Some(
+                            "Il motore video non si è avviato. Riavvia Klipp; se il problema resta, reinstallalo."
+                                .into(),
+                        )),
+                    });
+                    return Ok(());
+                }
+            };
 
             app.manage(BackendState {
                 port,
@@ -129,7 +168,6 @@ pub fn run() {
             });
 
             let handle = app.handle().clone();
-            let mut log = open_backend_log(&handle);
             tauri::async_runtime::spawn(async move {
                 while let Some(event) = events.recv().await {
                     let line = match event {
@@ -146,10 +184,7 @@ pub fn run() {
                         }
                         _ => continue,
                     };
-                    eprintln!("Klipp backend: {line}");
-                    if let Some(log) = log.as_mut() {
-                        let _ = writeln!(log, "{line}");
-                    }
+                    log_backend(&mut log, &line);
                 }
             });
             Ok(())
