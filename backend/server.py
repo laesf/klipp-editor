@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 from engine import SAMPLE_RATE, JobCancelled, SemanticVideoEngine, Transcript, loudness_envelope
 from media import MediaInfo, probe
 import models
-from nle_export import export_premiere_xml
+from nle_export import export_premiere_xml, xmeml_rate
 from subtitles import generate_srt
 from timeline import Clip, align_to_frames, montage
 
@@ -57,6 +57,9 @@ _current_status = "Inizializzazione"
 # _job_lock.
 _TRANSCRIPT_CACHE_SIZE = 8
 _transcripts: OrderedDict[tuple, tuple[Transcript, float, np.ndarray]] = OrderedDict()
+# /inspect runs beside a job, so the probe cache has a lock of its own.
+_probes: dict[tuple, MediaInfo] = {}
+_probes_lock = threading.Lock()
 
 # Decoding four speech chunks at a time makes these models 1.5-2x faster with
 # the same accuracy and cuts. Medium was only 1.4x faster and shortened fewer
@@ -163,16 +166,60 @@ def _output_path(path_value: str, source: Path) -> Path:
     return path
 
 
-def _media_info(path: Path) -> MediaInfo:
+def _probe(path: Path) -> MediaInfo:
+    """Probe once per version of a file: it reads the whole file to check every frame timestamp."""
+    stat = path.stat()
+    key = (str(path), stat.st_size, stat.st_mtime_ns)
+    with _probes_lock:
+        if key in _probes:
+            return _probes[key]
     try:
         info = probe(path)
     except (av.FFmpegError, ValueError) as exc:
         raise HTTPException(status_code=422, detail="Il video non è leggibile o è danneggiato.") from exc
+    with _probes_lock:
+        _probes[key] = info
+        if len(_probes) > _TRANSCRIPT_CACHE_SIZE:
+            _probes.pop(next(iter(_probes)))
+    return info
+
+
+def _media_info(path: Path) -> MediaInfo:
+    info = _probe(path)
     if info.fps <= 0 or info.duration <= 0:
         raise HTTPException(status_code=422, detail="Il video non ha durata o frame rate validi.")
     if not info.has_audio:
         raise HTTPException(status_code=400, detail="Il video non contiene una traccia audio.")
     return info
+
+
+def _premiere_problem(info: MediaInfo) -> str | None:
+    """Why the source cannot become a reliable Premiere sequence, if it cannot."""
+    if info.container.startswith("matroska"):
+        return (
+            "Premiere Pro non importa i file MKV. Converti la registrazione in MP4 o MOV senza ricodificarla "
+            "(in OBS: File › Remux registrazioni) e riprova."
+        )
+    if info.variable_frame_rate:
+        return (
+            "Il video ha un frame rate variabile: in Premiere audio e immagine potrebbero perdere la sincronia. "
+            "Convertilo a frame rate costante oppure esporta come video MP4."
+        )
+    if xmeml_rate(info.rate, _frame_count(info)) is None:
+        return f"Il frame rate di {info.fps:.3f} fps non è supportato per Premiere. Esporta come video MP4."
+    return None
+
+
+def _media_warnings(info: MediaInfo) -> list[str]:
+    warnings = []
+    if info.audio_streams > 1:
+        warnings.append(f"Il file ha {info.audio_streams} tracce audio: Klipp analizza ed esporta solo la prima.")
+    if info.channels > 2:
+        warnings.append(
+            f"La prima traccia audio ha {info.channels} canali: Klipp è pensato per audio mono o stereo "
+            "e la sequenza Premiere potrebbe non corrispondere alla sorgente."
+        )
+    return warnings
 
 
 def _frame_count(info: MediaInfo) -> int:
@@ -274,6 +321,20 @@ def detect_hardware_config(width: int = 1920, height: int = 1080, fps: float = 3
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+class InspectRequest(BaseModel):
+    video_path: str = Field(min_length=1, max_length=4096)
+
+
+@app.post("/inspect")
+def inspect_video(req: InspectRequest):
+    """Describe a source before any work starts, so the app can warn about it."""
+    info = _media_info(_input_video(req.video_path))
+    return {
+        "premiere_problem": _premiere_problem(info),
+        "warnings": _media_warnings(info),
+    }
 
 
 @app.post("/analyze")
@@ -641,6 +702,8 @@ def export_video(req: ExportRequest):
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if not clips:
             raise HTTPException(status_code=400, detail="Nessun segmento valido da esportare.")
+        if (req.generate_xml or not render) and (problem := _premiere_problem(video)):
+            raise HTTPException(status_code=422, detail=problem)
         target_width = max(2, video.width - video.width % 2)
         target_height = max(2, video.height - video.height % 2)
         # Zoom in on a clip that follows a pause, to hide the jump in the picture.

@@ -7,12 +7,23 @@ import xml.etree.ElementTree as ET
 from timeline import Clip
 
 
-def _rate(rate: Fraction) -> tuple[int, bool]:
-    fps = float(rate)
-    for timebase in (24, 30, 48, 60, 120):
-        if abs(fps - timebase * 1000 / 1001) < 0.02:
-            return timebase, True
-    return max(1, round(fps)), False
+def xmeml_rate(rate: Fraction, frame_count: int) -> tuple[int, bool] | None:
+    """The timebase and NTSC flag of a frame rate, or None when XMEML cannot express it.
+
+    XMEML counts whole frames per second, with NTSC rates written as the next
+    whole number and ntsc TRUE. A rate that is only close to one of these, like
+    29.97 for 30000/1001, is accepted while the difference adds up to less
+    than a quarter of a frame over the source's frames.
+    """
+    if rate <= 0:
+        return None
+    whole = max(1, round(rate))
+    candidates = [(Fraction(whole), (whole, False))]
+    candidates += [(Fraction(timebase * 1000, 1001), (timebase, True)) for timebase in (24, 30, 48, 60, 120)]
+    nominal, timebase_and_ntsc = min(candidates, key=lambda candidate: abs(candidate[0] - rate))
+    if frame_count * abs(nominal - rate) / rate >= Fraction(1, 4):
+        return None
+    return timebase_and_ntsc
 
 
 def _append(parent: ET.Element, name: str, value: object) -> ET.Element:
@@ -43,11 +54,12 @@ def export_premiere_xml(
     """Write a relinkable XML timeline of the clips, referencing the whole source file."""
     if not clips:
         raise ValueError("La timeline Premiere deve contenere almeno un segmento.")
-    if rate <= 0:
-        raise ValueError("Il frame rate deve essere maggiore di zero.")
+    timebase_and_ntsc = xmeml_rate(rate, frame_count)
+    if timebase_and_ntsc is None:
+        raise ValueError(f"Il frame rate di {float(rate):.3f} fps non è supportato per Premiere.")
 
     source = Path(master_file).expanduser().resolve()
-    timebase, ntsc = _rate(rate)
+    timebase, ntsc = timebase_and_ntsc
     has_audio = channels > 0
     sequence_duration = clips[-1].end
     source_duration = max(frame_count, max(clip.source_out for clip in clips))

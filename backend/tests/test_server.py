@@ -20,9 +20,11 @@ TOKEN = "test-token"
 def client(monkeypatch):
     monkeypatch.setattr(server, "API_TOKEN", TOKEN)
     server._transcripts.clear()
+    server._probes.clear()
     with TestClient(server.app, headers={"Authorization": f"Bearer {TOKEN}"}) as client:
         yield client
     server._transcripts.clear()
+    server._probes.clear()
 
 
 @pytest.fixture

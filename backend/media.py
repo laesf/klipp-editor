@@ -23,6 +23,10 @@ class MediaInfo:
     # analysed on decoded audio, which starts at its first sample, so analysis
     # times are this far behind video times.
     audio_offset: float = 0.0
+    container: str = ""
+    # Frames off the grid of the nominal rate, as phones and screen recorders
+    # write when they skip frames. Cuts are counted in frames of that grid.
+    variable_frame_rate: bool = False
 
     @property
     def fps(self) -> float:
@@ -37,6 +41,26 @@ def _start(stream, fallback: float) -> float:
     if stream.start_time is None or stream.time_base is None:
         return fallback
     return float(stream.start_time * stream.time_base)
+
+
+def off_grid(times: list[int], time_base: Fraction, rate: Fraction) -> bool:
+    """Whether frame n strays a quarter of a frame or more from first + n / rate.
+
+    An editor may count frame n by its index or place it at its timestamp:
+    within half a frame both pick the same picture, and a quarter keeps sound
+    and picture within about 10 ms at 24 fps. Jitter below that passes, while a
+    dropped frame, a drifting clock or a change of rate moves every later frame
+    and does not. Rounding each timestamp to the time base can add up to one
+    tick, which is allowed on top.
+    """
+    if not times or rate <= 0:
+        return False
+    times = sorted(times)
+    # Integers: the deviation of frame n, in frames, is ((t - first) * step - n * scale) / scale.
+    step = time_base.numerator * rate.numerator
+    scale = time_base.denominator * rate.denominator
+    worst = max(abs((time - times[0]) * step - index * scale) for index, time in enumerate(times))
+    return 4 * worst >= scale + 4 * step
 
 
 def probe(path: Path) -> MediaInfo:
@@ -64,9 +88,13 @@ def probe(path: Path) -> MediaInfo:
         first_frame = next(container.decode(stream), None)
         if first_frame is not None and first_frame.rotation % 180:
             width, height = height, width
+        rate = Fraction(rate) if rate else Fraction(0)
+        container.seek(0)
+        # Packet timestamps only, without decoding.
+        times = [packet.pts for packet in container.demux(stream) if packet.pts is not None]
         return MediaInfo(
             duration=float(duration),
-            rate=Fraction(rate) if rate else Fraction(0),
+            rate=rate,
             width=width,
             height=height,
             audio_streams=len(container.streams.audio),
@@ -74,4 +102,6 @@ def probe(path: Path) -> MediaInfo:
             sample_rate=audio.codec_context.sample_rate if audio else 0,
             video_start=video_start - file_start,
             audio_offset=_start(audio, video_start) - video_start if audio else 0.0,
+            container=container.format.name,
+            variable_frame_rate=stream.time_base is not None and off_grid(times, stream.time_base, rate),
         )

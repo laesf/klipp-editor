@@ -71,3 +71,18 @@ def test_rejects_empty_timelines_and_missing_frame_rates(tmp_path):
         export(tmp_path, [])
     with pytest.raises(ValueError):
         export(tmp_path, [Clip(0, 30, 0)], rate=Fraction(0))
+
+
+def test_the_same_edit_writes_the_same_bytes(tmp_path):
+    """A sequence can be diffed and written again without spurious changes."""
+    source = tmp_path / "Intervista è #1 50% & co.mp4"
+    source.touch()
+    outputs = [tmp_path / "first.xml", tmp_path / "second.xml"]
+    for output in outputs:
+        export_premiere_xml(
+            "Klipp", str(source), Fraction(30000, 1001), [Clip(30, 60, 0), Clip(105, 150, 30)], str(output),
+            width=1920, height=1080, frame_count=300, channels=2, sample_rate=48000,
+        )
+
+    assert outputs[0].read_bytes() == outputs[1].read_bytes()
+    assert ET.parse(outputs[0]).getroot().find(".//file/pathurl").text.endswith("Intervista%20%C3%A8%20%231%2050%25%20%26%20co.mp4")

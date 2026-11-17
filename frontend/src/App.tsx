@@ -8,6 +8,11 @@ interface BackendConnection {
   token: string;
 }
 
+interface MediaCheck {
+  premiere_problem: string | null;
+  warnings: string[];
+}
+
 interface Segment {
   id: number;
   start: number;
@@ -85,6 +90,8 @@ export default function App() {
   const [smartZoom, setSmartZoom] = useState(true);
   const [generateSrt, setGenerateSrt] = useState(true);
   const [exportFormat, setExportFormat] = useState<ExportFormat>("premiere");
+  const [mediaCheck, setMediaCheck] = useState<MediaCheck | null>(null);
+  const [inspecting, setInspecting] = useState(false);
   const [reviewCuts, setReviewCuts] = useState(false);
 
   const [pauseSlider, setPauseSlider] = useState(0.45);
@@ -201,6 +208,39 @@ export default function App() {
     }
     return () => { if (interval) clearInterval(interval); };
   }, [appStep, backendConnection]);
+
+  // Ask the engine about the file as soon as it is chosen, so a source that
+  // cannot go to Premiere is reported before the analysis, not after it.
+  useEffect(() => {
+    setMediaCheck(null);
+    setInspecting(false);
+    if (!selectedFile || !backendConnection) return;
+    let current = true;
+    setInspecting(true);
+    fetch(`http://127.0.0.1:${backendConnection.port}/inspect`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${backendConnection.token}` },
+      body: JSON.stringify({ video_path: selectedFile }),
+    })
+      .then(async (response) => {
+        const data = await response.json();
+        if (!current) return;
+        if (response.ok) setMediaCheck(data as MediaCheck);
+        else setErrorMsg(data.detail || "Non riesco a leggere il video selezionato.");
+      })
+      .catch(() => {
+        // The analysis reports an unreachable engine on its own.
+      })
+      .finally(() => {
+        if (current) setInspecting(false);
+      });
+    return () => { current = false; };
+  }, [selectedFile, backendConnection]);
+
+  const premiereProblem = exportFormat === "premiere" ? mediaCheck?.premiere_problem ?? null : null;
+  // Reviewing is still worth it when Premiere cannot take the file: the
+  // format can be switched to MP4 before exporting.
+  const canStart = Boolean(selectedFile && backendConnection) && !inspecting && !(premiereProblem && !reviewCuts);
 
   const handleSelectFile = async () => {
     try {
@@ -507,6 +547,12 @@ export default function App() {
                 ))}
               </div>
               <p className="text-xs leading-relaxed text-text-secondary">{EXPORT_FORMATS[exportFormat].description}</p>
+              {premiereProblem && (
+                <p role="alert" className="text-xs leading-relaxed text-danger">{premiereProblem}</p>
+              )}
+              {mediaCheck?.warnings.map((warning) => (
+                <p key={warning} className="text-xs leading-relaxed text-text-tertiary">{warning}</p>
+              ))}
             </div>
 
             <div className="space-y-4">
@@ -714,14 +760,20 @@ export default function App() {
               <div className="mt-8 w-full max-w-md">
                 <button
                   onClick={handleStartIA}
-                  disabled={!selectedFile || !backendConnection}
+                  disabled={!canStart}
                   className={`relative w-full h-14 text-bg-base text-lg font-bold rounded-xl overflow-hidden transition-all duration-300 ${
-                    selectedFile && backendConnection
+                    canStart
                       ? "bg-accent cursor-pointer hover:shadow-[0_0_40px_rgba(220,195,170,0.3)]"
                       : "bg-text-tertiary cursor-not-allowed opacity-50"
                   }`}
                 >
-                  {backendConnection ? "Crea il video automaticamente" : "Avvio motore…"}
+                  {!backendConnection
+                    ? "Avvio motore…"
+                    : inspecting
+                      ? "Controllo del video…"
+                      : reviewCuts
+                      ? "Analizza il video"
+                      : exportFormat === "premiere" ? "Crea la sequenza per Premiere" : "Crea il video montato"}
                 </button>
                 {backendError && (
                   <p role="alert" className="mt-3 text-center text-sm text-danger">{backendError}</p>
@@ -908,8 +960,9 @@ export default function App() {
                   </button>
                   <button
                     onClick={handleExport}
-                    disabled={!hasSelectedSegments}
-                    className={`flex-1 py-3 font-bold rounded-xl transition-all text-sm ${hasSelectedSegments ? "bg-accent text-bg-base hover:shadow-[0_0_20px_rgba(220,195,170,0.4)] cursor-pointer" : "bg-bg-glass text-text-tertiary cursor-not-allowed"}`}
+                    disabled={!hasSelectedSegments || Boolean(premiereProblem)}
+                    title={premiereProblem ?? undefined}
+                    className={`flex-1 py-3 font-bold rounded-xl transition-all text-sm ${hasSelectedSegments && !premiereProblem ? "bg-accent text-bg-base hover:shadow-[0_0_20px_rgba(220,195,170,0.4)] cursor-pointer" : "bg-bg-glass text-text-tertiary cursor-not-allowed"}`}
                   >
                     {hasSelectedSegments
                       ? exportFormat === "premiere" ? "Esporta per Premiere" : "Esporta video"

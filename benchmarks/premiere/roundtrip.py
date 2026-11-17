@@ -49,6 +49,8 @@ SOURCES = [{"name": f"rate-{rate.replace('/', '-')}.mp4", "rate": rate} for rate
     {"name": "44100-25.mp4", "rate": "25", "sample_rate": 44100},
     {"name": "audio-delay-25.mp4", "rate": "25", "audio_delay": 0.1},
     {"name": "quicktime-2997.mov", "rate": "30000/1001"},
+    # In and out points must stay counted from the start of the media.
+    {"name": "timecode-2997.mov", "rate": "30000/1001", "timecode": "10:00:00;00"},
     {"name": "nome con spazi è à-25.mp4", "rate": "25"},
 ]
 # Frame and sample accuracy is all or nothing, except at NTSC rates where a

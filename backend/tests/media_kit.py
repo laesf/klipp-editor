@@ -39,6 +39,7 @@ def make_source(
     sample_rate: int = 48000,
     audio_delay: float = 0.0,
     crf: int = 18,
+    timecode: str | None = None,
 ) -> Path:
     """Encode a frame-numbered H.264 video with one noise channel per audio channel."""
     bit = f"gt(bitand(N,pow(2,floor(X/{CELL_WIDTH}))),0)"
@@ -63,7 +64,10 @@ def make_source(
         command += ["-itsoffset", str(audio_delay)]
     command += ["-f", "lavfi", "-i", audio, "-map", "0:v", "-map", "1:a"]
     command += ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf), "-pix_fmt", "yuv420p"]
-    command += ["-c:a", "aac", "-b:a", "192k", str(path)]
+    command += ["-c:a", "aac", "-b:a", "192k"]
+    if timecode:
+        command += ["-timecode", timecode]
+    command.append(str(path))
     subprocess.run(command, check=True)
     return path
 
