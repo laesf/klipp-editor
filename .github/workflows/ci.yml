@@ -42,13 +42,8 @@ jobs:
       - run: python -m pytest
         working-directory: backend
 
-      - name: Build the sidecar and export through it
-        run: |
-          python backend/build_sidecar.py
-          python backend/smoke_sidecar.py
-
-      # The installer as users get it, unsigned: it has to install, start the
-      # engine and leave nothing running once the app is killed.
+      # The license notices list the npm packages and Rust crates, so both have
+      # to be installed before the sidecar build writes them.
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -61,10 +56,18 @@ jobs:
         with:
           workspaces: frontend/src-tauri
 
+      - run: npm ci --prefix frontend
+
+      - name: Build the sidecar and export through it
+        run: |
+          python backend/build_sidecar.py
+          python backend/smoke_sidecar.py
+
+      # The installer as users get it, unsigned: it has to install, carry the
+      # notices, start the engine and leave nothing running once killed.
       - name: Build, install and start the Windows app
         shell: pwsh
         run: |
-          npm ci --prefix frontend
           npm run tauri --prefix frontend -- build --bundles nsis
           $installer = Get-ChildItem frontend/src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
           Start-Process $installer.FullName -ArgumentList "/S" -Wait
@@ -110,8 +113,8 @@ jobs:
       # is built and tested by the backend job.
       - name: Stub the backend sidecar
         run: |
-          mkdir -p frontend/src-tauri/binaries/server-backend
-          touch frontend/src-tauri/binaries/server-backend/server-backend
+          mkdir -p frontend/src-tauri/binaries/server-backend frontend/src-tauri/binaries/licenses
+          touch frontend/src-tauri/binaries/server-backend/server-backend frontend/src-tauri/binaries/licenses/FFMPEG.txt
 
       - run: cargo fmt --check
         working-directory: frontend/src-tauri

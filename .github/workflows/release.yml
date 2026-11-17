@@ -167,3 +167,14 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+      # The LGPL asks for the source of the FFmpeg each installer carries, so
+      # it sits next to the installers it belongs to.
+      - name: Attach the FFmpeg source to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          archive="ffmpeg-sources-${{ matrix.target }}.zip"
+          python -c "import shutil, sys; shutil.make_archive(sys.argv[1][:-4], 'zip', 'backend/build/ffmpeg-sources')" "$archive"
+          gh release upload "${{ github.ref_name }}" "$archive" --clobber

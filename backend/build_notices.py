@@ -1,0 +1,224 @@
+"""Collect the licenses of everything Klipp ships, for the folder bundled with the app.
+
+What is shipped is read from the build itself, not from a list kept by hand:
+
+- the Python packages the sidecar imports at run time (requirements.txt and
+  what they require, without imageio-ffmpeg, which only renders in
+  development), and CPython;
+- the Rust crates linked into the desktop host for the platform being built;
+- the npm packages bundled into the interface;
+- the LGPL FFmpeg from build_ffmpeg.py, whose license and source differ
+  between macOS (LGPL 2.1) and Windows (LGPL 3).
+
+Run by build_sidecar.py; the output goes to frontend/src-tauri/binaries/licenses.
+"""
+
+import importlib.metadata
+import json
+from pathlib import Path
+import platform
+import re
+import subprocess
+import sys
+
+from packaging.requirements import Requirement
+
+ROOT = Path(__file__).resolve().parents[1]
+OUTPUT = ROOT / "frontend" / "src-tauri" / "binaries" / "licenses"
+FFMPEG = ROOT / "backend" / "build" / "ffmpeg"
+LICENSE_FILE = re.compile(r"^(LICEN[CS]E|COPYING|NOTICE|COPYRIGHT|AUTHORS)", re.IGNORECASE)
+DEVELOPMENT_ONLY = {"imageio-ffmpeg"}
+
+
+def _normal(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def python_packages() -> list[dict]:
+    pending = [Requirement(line).name for line in (ROOT / "backend" / "requirements.txt").read_text().splitlines()
+               if line.strip() and not line.startswith("#")]
+    seen: dict[str, dict] = {}
+    while pending:
+        name = _normal(pending.pop())
+        if name in seen or name in DEVELOPMENT_ONLY:
+            continue
+        distribution = importlib.metadata.distribution(name)
+        texts = [
+            (str(path), path.locate().read_text(errors="replace"))
+            for path in (distribution.files or [])
+            if LICENSE_FILE.match(path.name) and path.suffix not in (".py", ".pyc")
+        ]
+        metadata = distribution.metadata
+        classifiers = [c.split(" :: ")[-1] for c in metadata.get_all("Classifier") or [] if c.startswith("License ::")]
+        seen[name] = {
+            "name": metadata["Name"],
+            "version": distribution.version,
+            "license": metadata.get("License-Expression") or (metadata.get("License") or "").split("\n")[0] or ", ".join(classifiers),
+            "authors": metadata.get("Author") or metadata.get("Author-email") or "",
+            "texts": texts,
+        }
+        for requirement in distribution.requires or []:
+            requirement = Requirement(requirement)
+            if requirement.marker is None or requirement.marker.evaluate({"extra": ""}):
+                pending.append(requirement.name)
+    return sorted(seen.values(), key=lambda package: package["name"].lower())
+
+
+def python_runtime() -> dict:
+    license_path = Path(sys.base_prefix) / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}" / "LICENSE.txt"
+    if not license_path.is_file():
+        license_path = Path(sys.base_prefix) / "LICENSE.txt"
+    return {"name": "CPython", "version": platform.python_version(), "license": "PSF-2.0 (with OpenSSL: Apache-2.0)",
+            "texts": [(license_path.name, license_path.read_text(errors="replace"))]}
+
+
+def rust_crates() -> list[dict]:
+    host = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True).stdout
+    target = re.search(r"^host: (\S+)", host, re.MULTILINE).group(1)
+    metadata = json.loads(subprocess.run(
+        ["cargo", "metadata", "--format-version", "1", "--filter-platform", target],
+        cwd=ROOT / "frontend" / "src-tauri", capture_output=True, text=True, check=True,
+    ).stdout)
+    packages = {package["id"]: package for package in metadata["packages"]}
+    nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
+    root = metadata["resolve"]["root"]
+    # Only what is linked into the app: build scripts and dev tools are not shipped.
+    linked, pending = set(), [root]
+    while pending:
+        current = pending.pop()
+        for dependency in nodes[current]["deps"]:
+            if any(kind["kind"] is None for kind in dependency["dep_kinds"]) and dependency["pkg"] not in linked:
+                linked.add(dependency["pkg"])
+                pending.append(dependency["pkg"])
+    crates = []
+    for package_id in linked:
+        package = packages[package_id]
+        folder = Path(package["manifest_path"]).parent
+        texts = [(path.name, path.read_text(errors="replace")) for path in sorted(folder.iterdir())
+                 if path.is_file() and LICENSE_FILE.match(path.name)]
+        crates.append({"name": package["name"], "version": package["version"], "license": package["license"] or "",
+                       "authors": ", ".join(package["authors"]), "texts": texts})
+    return sorted(crates, key=lambda crate: (crate["name"], crate["version"]))
+
+
+def npm_packages() -> list[dict]:
+    modules = ROOT / "frontend" / "node_modules"
+    manifest = json.loads((ROOT / "frontend" / "package.json").read_text())
+    # @tailwindcss/vite generates CSS at build time; none of its code is bundled.
+    pending = [name for name in manifest["dependencies"] if name != "@tailwindcss/vite"]
+    found: dict[str, dict] = {}
+    while pending:
+        name = pending.pop()
+        if name in found:
+            continue
+        folder = modules / name
+        package = json.loads((folder / "package.json").read_text())
+        texts = [(path.name, path.read_text(errors="replace")) for path in sorted(folder.iterdir())
+                 if path.is_file() and LICENSE_FILE.match(path.name)]
+        found[name] = {"name": name, "version": package["version"], "license": package.get("license", ""), "texts": texts}
+        pending.extend(package.get("dependencies", {}))
+    return sorted(found.values(), key=lambda package: package["name"])
+
+
+def section(title: str, components: list[dict]) -> str:
+    lines = [f"{'=' * 78}\n{title}\n{'=' * 78}\n"]
+    for component in components:
+        lines.append(f"\n{'-' * 78}\n{component['name']} {component['version']} — {component['license'] or 'see below'}\n{'-' * 78}\n")
+        if not component["texts"]:
+            lines.append(f"\nCopyright the authors: {component.get('authors') or component['name']}.\n"
+                         "The package includes no license file; its license is reproduced under\n"
+                         "\"Standard license texts\" at the end of this file.\n")
+        seen_texts = set()
+        for name, text in component["texts"]:
+            if text not in seen_texts:
+                seen_texts.add(text)
+                lines.append(f"\n[{name}]\n{text.strip()}\n")
+    return "".join(lines)
+
+
+# For packages that state a license without shipping its text.
+MIT = """Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or
+substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES
+OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."""
+BSD_3 = """Redistribution and use in source and binary forms, with or without modification, are permitted
+provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions
+   and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice, this list of
+   conditions and the following disclaimer in the documentation and/or other materials provided
+   with the distribution.
+3. Neither the name of the copyright holder nor the names of its contributors may be used to
+   endorse or promote products derived from this software without specific prior written
+   permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE."""
+ZLIB = """This software is provided 'as-is', without any express or implied warranty. In no event will the
+authors be held liable for any damages arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose, including commercial
+applications, and to alter it and redistribute it freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not claim that you wrote the
+   original software. If you use this software in a product, an acknowledgment in the product
+   documentation would be appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be misrepresented as being
+   the original software.
+3. This notice may not be removed or altered from any source distribution."""
+
+
+def standard_texts(components: list[dict]) -> str:
+    """MIT, BSD and Zlib in full; Apache 2.0 and MPL 2.0 as shipped by another package."""
+    found = {"Apache-2.0": "Apache License", "MPL-2.0": "Mozilla Public License Version 2.0"}
+    texts = {"MIT": MIT, "BSD-3-Clause": BSD_3, "Zlib": ZLIB}
+    for component in components:
+        for _, text in component["texts"]:
+            for name, start in found.items():
+                if name not in texts and text.lstrip().startswith(start):
+                    texts[name] = text.strip()
+    return f"{'=' * 78}\nStandard license texts\n{'=' * 78}\n" + "".join(
+        f"\n{'-' * 78}\n{name}\n{'-' * 78}\n\n{text}\n" for name, text in texts.items()
+    )
+
+
+def main() -> int:
+    ffmpeg_notice = FFMPEG / "NOTICE.txt"
+    if not ffmpeg_notice.is_file():
+        raise SystemExit("Manca l'avviso di FFmpeg: esegui prima backend/build_ffmpeg.py.")
+    OUTPUT.mkdir(parents=True, exist_ok=True)
+    for old in OUTPUT.iterdir():
+        old.unlink()
+    (OUTPUT / "FFMPEG.txt").write_text(ffmpeg_notice.read_text())
+    python, rust, npm = [python_runtime(), *python_packages()], rust_crates(), npm_packages()
+    notices = "\n".join([
+        "Klipp includes the following third-party software. FFmpeg, under the LGPL, is described in FFMPEG.txt.\n",
+        section("Python runtime and packages (video engine)", python),
+        section("Rust crates (desktop application)", rust),
+        section("JavaScript packages (interface)", npm),
+        standard_texts(python + rust + npm),
+    ])
+    (OUTPUT / "THIRD-PARTY-NOTICES.txt").write_text(notices)
+    print(f"Avvisi pronti: {OUTPUT}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

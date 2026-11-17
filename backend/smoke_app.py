@@ -36,7 +36,18 @@ def wait_for(condition, seconds: float) -> bool:
     return False
 
 
+def check_licenses(executable: Path) -> None:
+    """The notices have to ship inside the app, with the FFmpeg license of this platform."""
+    folder = executable.parent / "licenses" if os.name == "nt" else executable.parents[1] / "Resources" / "licenses"
+    ffmpeg = (folder / "FFMPEG.txt").read_text()
+    expected = "version 3 or later" if os.name == "nt" else "version 2.1 or later"
+    assert f"License: GNU Lesser General Public License, {expected}" in ffmpeg, ffmpeg[:200]
+    assert "FFmpeg" in (folder / "THIRD-PARTY-NOTICES.txt").read_text()
+    print(f"licenses: {folder}")
+
+
 def main() -> int:
+    check_licenses(Path(sys.argv[1]))
     if engine_running():
         print("An engine is already running; close Klipp first.", file=sys.stderr)
         return 1

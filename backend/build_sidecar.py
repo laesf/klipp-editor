@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import sys
 
+import build_notices
+
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
@@ -77,6 +79,7 @@ def main() -> int:
     # macOS for libraries vendored by packages, so copy their targets instead.
     shutil.copytree(built, OUTPUT, symlinks=False)
     print(f"Sidecar pronto: {OUTPUT}")
+    return build_notices.main()
     return 0
 
 
