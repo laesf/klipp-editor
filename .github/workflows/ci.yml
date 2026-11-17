@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The release workflow runs these checks before it builds installers.
+  workflow_call:
 
 permissions:
   contents: read
@@ -14,8 +16,12 @@ concurrency:
 
 jobs:
   backend:
-    name: Backend tests
-    runs-on: ubuntu-latest
+    # Windows is the platform no developer machine covers, and its runners cost
+    # a fifth of macOS ones. macOS is tested where the code is written and
+    # again by every release build.
+    name: Backend and sidecar on Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -30,9 +36,15 @@ jobs:
       - run: python -m pytest
         working-directory: backend
 
+      - name: Build the sidecar and export through it
+        run: |
+          python backend/build_sidecar.py
+          python backend/smoke_sidecar.py
+
   desktop:
     name: Frontend and Tauri host
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -63,7 +75,7 @@ jobs:
         working-directory: frontend
 
       # tauri-build requires the bundled resources to exist; the real sidecar
-      # is only built for releases.
+      # is built and tested by the backend job.
       - name: Stub the backend sidecar
         run: |
           mkdir -p frontend/src-tauri/binaries/server-backend

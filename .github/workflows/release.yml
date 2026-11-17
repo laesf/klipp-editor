@@ -9,9 +9,14 @@ permissions:
   contents: write
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
   build:
     name: ${{ matrix.name }}
+    needs: checks
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -55,8 +60,12 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: Install Python build dependencies
-        run: python -m pip install -r backend/requirements-build.txt
+      - name: Install Python build and test dependencies
+        run: python -m pip install -r backend/requirements-dev.txt
+
+      - name: Test the backend
+        run: python -m pytest
+        working-directory: backend
 
       - name: Install frontend dependencies
         run: npm ci --prefix frontend
@@ -96,6 +105,9 @@ jobs:
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: python backend/build_sidecar.py
+
+      - name: Export through the built sidecar
+        run: python backend/smoke_sidecar.py
 
       - name: Prepare Windows code signing
         if: runner.os == 'Windows'
