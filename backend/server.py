@@ -1,13 +1,16 @@
 """Local API used by the Klipp desktop application."""
 
+import errno
 import gc
 import os
 import platform
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import traceback
 from collections import OrderedDict
 from fractions import Fraction
 from pathlib import Path
@@ -222,6 +225,22 @@ def _media_warnings(info: MediaInfo) -> list[str]:
     return warnings
 
 
+def _render_space(info: MediaInfo, output_seconds: float, encoder: dict) -> int:
+    """About the bytes a render writes beside its target at its peak.
+
+    At the peak the rendered parts, with their picture and uncompressed sound,
+    sit next to the joined file, which holds the picture again with AAC sound.
+    Hardware encoders write close to their target bitrate (VideoToolbox: from
+    0.9 to 1.0 times it, measured); the CRF of the software encoder has no
+    known size, so only the sound is counted for it and a full disk is
+    reported when FFmpeg hits it.
+    """
+    picture = int(encoder["bitrate"].removesuffix("k")) * 1000 / 8 * output_seconds if encoder.get("bitrate") else 0
+    pcm = output_seconds * info.sample_rate * max(info.channels, 1) * 2
+    aac = output_seconds * _AAC_BITRATE / 8
+    return int(2 * picture + pcm + aac)
+
+
 def _frame_count(info: MediaInfo) -> int:
     return int(info.duration * info.rate)
 
@@ -374,7 +393,7 @@ def analyze_video(req: AnalyzeRequest):
     except models.ModelUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Errore durante l'analisi: {exc}") from exc
+        raise _failure("l'analisi", exc) from exc
     finally:
         gc.collect()
         _end_job()
@@ -405,6 +424,30 @@ def _ffmpeg_filter_number(value: float) -> str:
 # rendered in chunks that each seek to their part of the source instead, and
 # the chunks are joined without encoding the video again.
 _SEGMENTS_PER_CHUNK = 16
+_AAC_BITRATE = 192_000
+
+
+class RenderFailed(RuntimeError):
+    """FFmpeg exited with an error; the message is the end of its log."""
+
+
+def _out_of_space(exc: Exception) -> bool:
+    return (isinstance(exc, OSError) and exc.errno == errno.ENOSPC) or "No space left on device" in str(exc)
+
+
+def _failure(action: str, exc: Exception) -> HTTPException:
+    """A message the user can act on, with the details left in the backend log."""
+    traceback.print_exception(exc, file=sys.stderr)
+    text = str(exc)
+    if _out_of_space(exc):
+        detail = "Spazio su disco esaurito. Libera spazio o scegli un'altra cartella e riprova."
+    elif isinstance(exc, PermissionError) or "Permission denied" in text:
+        detail = "Klipp non ha il permesso di scrivere nella cartella scelta. Scegli un'altra cartella."
+    elif isinstance(exc, RenderFailed):
+        detail = "Il rendering del video non è riuscito. I dettagli sono nel log di Klipp."
+    else:
+        detail = f"Si è verificato un errore imprevisto durante {action}. I dettagli sono nel log di Klipp."
+    return HTTPException(status_code=500, detail=detail)
 
 
 def _run_ffmpeg(command: list[str], output_path: Path, duration: float, on_progress) -> None:
@@ -442,7 +485,7 @@ def _run_ffmpeg(command: list[str], output_path: Path, duration: float, on_progr
         if return_code:
             error_log.seek(0)
             error = error_log.read()[-4000:].strip()
-            raise RuntimeError(error or f"FFmpeg si è chiuso con codice {return_code}.")
+            raise RenderFailed(error or f"FFmpeg exited with code {return_code}.")
 
 
 def _render_chunk(
@@ -632,7 +675,7 @@ def _run_ffmpeg_render(
             "-c:a",
             "aac",
             "-b:a",
-            "192k",
+            str(_AAC_BITRATE),
             "-movflags",
             "+faststart",
         ]
@@ -652,6 +695,7 @@ def _render_with_fallback(
     video_start: float,
     sample_rate: int,
     output_duration: float,
+    encoder: dict,
     threads: int,
     on_progress,
 ) -> None:
@@ -665,13 +709,13 @@ def _render_with_fallback(
         threads=threads,
         on_progress=on_progress,
     )
-    encoder = detect_hardware_config(width, height, float(rate))
     try:
         _run_ffmpeg_render(ffmpeg_exe, source_path, output_path, clips, zooms, encoder=encoder, **options)
     except JobCancelled:
         raise
-    except Exception:
-        if encoder["codec"] == "libx264":
+    except Exception as exc:
+        # The software encoder would only fill the same disk, more slowly.
+        if encoder["codec"] == "libx264" or _out_of_space(exc):
             raise
         output_path.unlink(missing_ok=True)
         _run_ffmpeg_render(
@@ -728,6 +772,15 @@ def export_video(req: ExportRequest):
         if render:
             import imageio_ffmpeg
 
+            encoder = detect_hardware_config(target_width, target_height, float(video.rate))
+            needed = _render_space(video, float(output_duration), encoder)
+            if shutil.disk_usage(output_path.parent).free < needed:
+                raise HTTPException(
+                    status_code=507,
+                    detail=f"Spazio su disco insufficiente: per questo video servono circa {needed / 1e9:.1f} GB "
+                    "liberi nella cartella scelta.",
+                )
+
             video_temp = temp_output(".mp4")
             _render_with_fallback(
                 imageio_ffmpeg.get_ffmpeg_exe(),
@@ -741,6 +794,7 @@ def export_video(req: ExportRequest):
                 video_start=video.video_start,
                 sample_rate=video.sample_rate,
                 output_duration=float(output_duration),
+                encoder=encoder,
                 threads=min(os.cpu_count() or 4, 8),
                 on_progress=lambda fraction: _set_job_state("Rendering video…", fraction),
             )
@@ -779,7 +833,7 @@ def export_video(req: ExportRequest):
     except JobCancelled:
         raise _cancelled_response() from None
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Errore durante l'esportazione: {exc}") from exc
+        raise _failure("l'esportazione", exc) from exc
     finally:
         try:
             for path in temp_paths:

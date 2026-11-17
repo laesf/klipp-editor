@@ -1,7 +1,9 @@
+import errno
 import os
 import time
 import xml.etree.ElementTree as ET
 from fractions import Fraction
+from types import SimpleNamespace
 
 import av
 import imageio_ffmpeg
@@ -363,3 +365,84 @@ def test_export_can_be_cancelled_without_leaving_files(client, cancel_when, samp
     assert response.status_code == 409
     assert list(tmp_path.iterdir()) == []
     assert_idle(client)
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        (OSError(errno.ENOSPC, "No space left on device"), "Spazio su disco esaurito"),
+        (PermissionError(errno.EACCES, "Permission denied"), "non ha il permesso di scrivere"),
+        (server.RenderFailed("[aac @ 0x1] Too many bits per frame\nConversion failed!"), "Il rendering del video non è riuscito"),
+        (KeyError("source_in"), "errore imprevisto"),
+    ],
+)
+def test_export_failures_are_explained_without_internal_details(client, monkeypatch, sample_video, tmp_path, failure, message):
+    def fail(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(server, "_render_with_fallback", fail)
+
+    response = client.post("/export", json=export_request(sample_video, tmp_path / "out.mp4", [(0.5, 2.0)]))
+
+    assert response.status_code == 500
+    detail = response.json()["detail"]
+    assert message in detail
+    assert "aac" not in detail and "source_in" not in detail and "Errno" not in detail
+    assert list(tmp_path.iterdir()) == []
+    assert_idle(client)
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs POSIX permissions")
+def test_export_to_a_read_only_folder_says_so(client, sample_video, tmp_path):
+    folder = tmp_path / "locked"
+    folder.mkdir()
+    folder.chmod(0o500)
+    try:
+        response = client.post("/export", json=export_request(sample_video, folder / "out.xml", [(0.5, 2.0)]))
+    finally:
+        folder.chmod(0o700)
+
+    assert response.status_code == 500
+    assert "non ha il permesso di scrivere" in response.json()["detail"]
+    assert list(folder.iterdir()) == []
+
+
+def test_render_needing_more_disk_than_is_free_stops_before_starting(client, monkeypatch, sample_video, tmp_path):
+    monkeypatch.setattr(server.shutil, "disk_usage", lambda path: SimpleNamespace(free=1000))
+
+    def no_render(*args, **kwargs):
+        raise AssertionError("must not render without space")
+
+    monkeypatch.setattr(server, "_render_with_fallback", no_render)
+    response = client.post("/export", json=export_request(sample_video, tmp_path / "out.mp4", [(0.5, 2.0)]))
+
+    assert response.status_code == 507
+    assert "Spazio su disco insufficiente" in response.json()["detail"]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_render_space_counts_what_the_render_writes_at_its_peak():
+    info = MediaInfo(duration=600.0, rate=Fraction(30), width=1920, height=1080, audio_streams=1, channels=2, sample_rate=48000)
+    sound = 80 * 48000 * 2 * 2 + 80 * 192_000 / 8
+
+    # Two copies of the picture at the target bitrate: the rendered parts and the joined file.
+    assert server._render_space(info, 80.0, {"codec": "h264_videotoolbox", "bitrate": "7465k"}) == int(2 * 7_465_000 / 8 * 80 + sound)
+    # The software encoder's size is unknown, so only the sound is certain.
+    assert server._render_space(info, 80.0, server._software_encoder_config()) == int(sound)
+
+
+def test_a_full_disk_is_not_retried_with_the_software_encoder(monkeypatch, tmp_path):
+    encoders = []
+
+    def full_disk(*args, encoder, **kwargs):
+        encoders.append(encoder["codec"])
+        raise server.RenderFailed("Error writing trailer: No space left on device")
+
+    monkeypatch.setattr(server, "_run_ffmpeg_render", full_disk)
+    with pytest.raises(server.RenderFailed):
+        server._render_with_fallback(
+            "ffmpeg", tmp_path / "in.mp4", tmp_path / "out.mp4", [], [],
+            width=2, height=2, rate=Fraction(25), video_start=0.0, sample_rate=48000, output_duration=1.0,
+            encoder={"codec": "h264_videotoolbox", "bitrate": "3000k"}, threads=1, on_progress=lambda fraction: None,
+        )
+    assert encoders == ["h264_videotoolbox"]
