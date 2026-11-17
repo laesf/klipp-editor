@@ -1,0 +1,69 @@
+"""Start the built desktop app, wait for its engine, kill the app and check the engine exits too.
+
+Run from the repository root with the path of the app's executable:
+
+    python backend/smoke_app.py frontend/src-tauri/target/release/bundle/macos/Klipp.app/Contents/MacOS/klipp
+"""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+LOG = (
+    Path(os.environ.get("LOCALAPPDATA", "")) / "com.klipp.app" / "logs" / "backend.log"
+    if os.name == "nt"
+    else Path.home() / "Library" / "Logs" / "com.klipp.app" / "backend.log"
+)
+
+
+def engine_running() -> bool:
+    if os.name == "nt":
+        listing = subprocess.run(
+            ["tasklist", "/FI", "IMAGENAME eq server-backend.exe", "/NH"], capture_output=True, text=True
+        ).stdout
+        return "server-backend.exe" in listing
+    return subprocess.run(["pgrep", "-f", "server-backend/server-backend"], capture_output=True).returncode == 0
+
+
+def wait_for(condition, seconds: float) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def main() -> int:
+    if engine_running():
+        print("An engine is already running; close Klipp first.", file=sys.stderr)
+        return 1
+    started = time.monotonic()
+    app = subprocess.Popen([sys.argv[1]])
+    try:
+        if not wait_for(engine_running, 60):
+            print("The engine did not start.", file=sys.stderr)
+            return 1
+        print(f"engine started in {time.monotonic() - started:.1f} s")
+        # The engine logs only warnings, so a healthy one stays up and quiet.
+        time.sleep(10)
+        log = LOG.read_text(errors="replace") if LOG.is_file() else ""
+        print(log or "(no backend.log)")
+        if not engine_running() or not log.startswith("Klipp ") or "failed to start" in log or "stopped with code" in log:
+            print("The engine did not stay up.", file=sys.stderr)
+            return 1
+    finally:
+        # A hard kill, like a crash: the engine has to notice on its own.
+        app.kill()
+        app.wait()
+    if not wait_for(lambda: not engine_running(), 15):
+        print("The engine outlived the app.", file=sys.stderr)
+        return 1
+    print("app ok")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

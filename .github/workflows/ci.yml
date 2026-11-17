@@ -20,9 +20,9 @@ jobs:
     # Windows is the platform no developer machine covers, and its runners cost
     # a fifth of macOS ones. macOS is tested where the code is written and
     # again by every release build.
-    name: Backend and sidecar on Windows
+    name: Backend, sidecar and app on Windows
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -46,6 +46,32 @@ jobs:
         run: |
           python backend/build_sidecar.py
           python backend/smoke_sidecar.py
+
+      # The installer as users get it, unsigned: it has to install, start the
+      # engine and leave nothing running once the app is killed.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: frontend/src-tauri
+
+      - name: Build, install and start the Windows app
+        shell: pwsh
+        run: |
+          npm ci --prefix frontend
+          npm run tauri --prefix frontend -- build --bundles nsis
+          $installer = Get-ChildItem frontend/src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Start-Process $installer.FullName -ArgumentList "/S" -Wait
+          $app = Get-ChildItem $env:LOCALAPPDATA -Recurse -Filter klipp.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $app) { throw "Klipp.exe was not installed" }
+          Write-Output "Installed at $($app.FullName)"
+          python backend/smoke_app.py $app.FullName
 
   desktop:
     name: Frontend and Tauri host
