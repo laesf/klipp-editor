@@ -74,7 +74,8 @@ def main() -> int:
             check=True,
         )
         environment = {**os.environ, "KLIPP_PORT": str(PORT), "KLIPP_API_TOKEN": TOKEN,
-                       "KLIPP_MODEL_DIR": str(folder / "models"), "KLIPP_EXIT_ON_STDIN_EOF": "1"}
+                       "KLIPP_MODEL_DIR": os.environ.get("KLIPP_MODEL_DIR", str(folder / "models")),
+                       "KLIPP_EXIT_ON_STDIN_EOF": "1"}
         process = subprocess.Popen([str(EXECUTABLE)], env=environment, stdin=subprocess.PIPE)
         try:
             started = time.monotonic()
@@ -101,6 +102,16 @@ def main() -> int:
                 assert status == 200, (name, status, result)
                 print(name, "->", sorted(path.name for path in folder.iterdir() if path.name.startswith("edit")))
             assert (folder / "edit.mp4").stat().st_size > 0 and (folder / "edit_premiere.xml").exists()
+            # Loads the real model through ctranslate2, which the tests replace;
+            # a tone has no speech, so the analysis ends with that message.
+            status, result = call("/analyze", {"video_path": str(source), "language": "Italiano", "model_size": "tiny",
+                                               "remove_fillers": True, "max_pause": 0.45, "pre_pad": 0.1, "post_pad": 0.2})
+            assert status == 200 or (status == 422 and "parlato" in result["detail"]), (status, result)
+            print("analysis:", status, result.get("detail", f"{len(result.get('segments', []))} segments"))
+            native = sorted({Path(path).name for path in loaded_libraries(process.pid)
+                             if any(name in path.lower() for name in ("ctranslate2", "cudnn", "cublas", "iomp", "openblas"))})
+            assert any("ctranslate2" in name for name in native), native
+            print("inference libraries loaded:", native)
             libraries = [path for path in loaded_libraries(process.pid) if "av" in path.lower()]
             assert libraries and not [path for path in libraries if "x264" in path or "x265" in path], libraries
             assert all(str(EXECUTABLE.parent) in path for path in libraries if "avcodec" in path), libraries
