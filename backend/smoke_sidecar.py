@@ -41,6 +41,15 @@ def call(path: str, body: dict | None = None) -> tuple[int, dict]:
         return error.code, json.load(error)
 
 
+def loaded_libraries(pid: int) -> list[str]:
+    """Files mapped by a running process: what it really loaded, not what the bundle holds."""
+    if os.name == "nt":
+        command = ["powershell", "-NoProfile", "-Command", f"(Get-Process -Id {pid}).Modules.FileName"]
+        return subprocess.run(command, capture_output=True, text=True, check=True).stdout.splitlines()
+    output = subprocess.run(["lsof", "-p", str(pid), "-Fn"], capture_output=True, text=True, check=True).stdout
+    return [line[1:] for line in output.splitlines() if line.startswith("n/")]
+
+
 def main() -> int:
     bundled = EXECUTABLE.parent / "_internal" / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
     license_text = " ".join(subprocess.run([str(bundled), "-hide_banner", "-L"], capture_output=True, text=True, check=True).stdout.split())
@@ -92,6 +101,10 @@ def main() -> int:
                 assert status == 200, (name, status, result)
                 print(name, "->", sorted(path.name for path in folder.iterdir() if path.name.startswith("edit")))
             assert (folder / "edit.mp4").stat().st_size > 0 and (folder / "edit_premiere.xml").exists()
+            libraries = [path for path in loaded_libraries(process.pid) if "av" in path.lower()]
+            assert libraries and not [path for path in libraries if "x264" in path or "x265" in path], libraries
+            assert all(str(EXECUTABLE.parent) in path for path in libraries if "avcodec" in path), libraries
+            print("loaded:", sorted({Path(path).name for path in libraries if "avcodec" in path or "avutil" in path}))
         finally:
             # Closing stdin is how the app stops the sidecar.
             process.stdin.close()
