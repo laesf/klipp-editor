@@ -39,10 +39,10 @@ def wait_for(condition, seconds: float) -> bool:
 def check_licenses(executable: Path) -> None:
     """The notices have to ship inside the app, with the FFmpeg license of this platform."""
     folder = executable.parent / "licenses" if os.name == "nt" else executable.parents[1] / "Resources" / "licenses"
-    ffmpeg = (folder / "FFMPEG.txt").read_text()
+    ffmpeg = (folder / "FFMPEG.txt").read_text(encoding="utf-8")
     expected = "version 3 or later" if os.name == "nt" else "version 2.1 or later"
     assert f"License: GNU Lesser General Public License, {expected}" in ffmpeg, ffmpeg[:200]
-    assert "FFmpeg" in (folder / "THIRD-PARTY-NOTICES.txt").read_text()
+    assert "FFmpeg" in (folder / "THIRD-PARTY-NOTICES.txt").read_text(encoding="utf-8")
     print(f"licenses: {folder}")
 
 
@@ -60,7 +60,7 @@ def main() -> int:
         print(f"engine started in {time.monotonic() - started:.1f} s")
         # The engine logs only warnings, so a healthy one stays up and quiet.
         time.sleep(10)
-        log = LOG.read_text(errors="replace") if LOG.is_file() else ""
+        log = LOG.read_text(encoding="utf-8", errors="replace") if LOG.is_file() else ""
         print(log or "(no backend.log)")
         if not engine_running() or not log.startswith("Klipp ") or "failed to start" in log or "stopped with code" in log:
             print("The engine did not stay up.", file=sys.stderr)

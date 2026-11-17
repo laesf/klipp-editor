@@ -180,7 +180,8 @@ def write_notice_and_sources(configuration: str) -> None:
     shutil.copy2(__file__, SOURCES / Path(__file__).name)
     (SOURCES / "BUILD-INFO.txt").write_text(
         f"FFmpeg {version} for {sys.platform} {platform.machine()}\nOrigin: {origin}\n"
-        f"PyAV 18.1.0 compiled against it by build_ffmpeg.py.\n\n{configuration}"
+        f"PyAV 18.1.0 compiled against it by build_ffmpeg.py.\n\n{configuration}",
+        encoding="utf-8",
     )
     (PREFIX / "NOTICE.txt").write_text(
         f"FFmpeg {version}\nLicense: {license_name}\n\n"
@@ -191,7 +192,8 @@ def write_notice_and_sources(configuration: str) -> None:
         f"Built from {origin}\n\n"
         "The complete corresponding source code and build scripts are published with every Klipp release\n"
         "as ffmpeg-sources. FFmpeg itself is available at https://ffmpeg.org.\n\n"
-        f"Build configuration:\n{configuration.strip()}\n\n{'=' * 78}\n\n{texts}"
+        f"Build configuration:\n{configuration.strip()}\n\n{'=' * 78}\n\n{texts}",
+        encoding="utf-8",
     )
 
 

@@ -35,7 +35,7 @@ def _normal(name: str) -> str:
 
 
 def python_packages() -> list[dict]:
-    pending = [Requirement(line).name for line in (ROOT / "backend" / "requirements.txt").read_text().splitlines()
+    pending = [Requirement(line).name for line in (ROOT / "backend" / "requirements.txt").read_text(encoding="utf-8").splitlines()
                if line.strip() and not line.startswith("#")]
     seen: dict[str, dict] = {}
     while pending:
@@ -44,7 +44,7 @@ def python_packages() -> list[dict]:
             continue
         distribution = importlib.metadata.distribution(name)
         texts = [
-            (str(path), path.locate().read_text(errors="replace"))
+            (str(path), path.locate().read_text(encoding="utf-8", errors="replace"))
             for path in (distribution.files or [])
             if LICENSE_FILE.match(path.name) and path.suffix not in (".py", ".pyc")
         ]
@@ -69,15 +69,15 @@ def python_runtime() -> dict:
     if not license_path.is_file():
         license_path = Path(sys.base_prefix) / "LICENSE.txt"
     return {"name": "CPython", "version": platform.python_version(), "license": "PSF-2.0 (with OpenSSL: Apache-2.0)",
-            "texts": [(license_path.name, license_path.read_text(errors="replace"))]}
+            "texts": [(license_path.name, license_path.read_text(encoding="utf-8", errors="replace"))]}
 
 
 def rust_crates() -> list[dict]:
-    host = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True).stdout
+    host = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, encoding="utf-8", check=True).stdout
     target = re.search(r"^host: (\S+)", host, re.MULTILINE).group(1)
     metadata = json.loads(subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--filter-platform", target],
-        cwd=ROOT / "frontend" / "src-tauri", capture_output=True, text=True, check=True,
+        cwd=ROOT / "frontend" / "src-tauri", capture_output=True, text=True, encoding="utf-8", check=True,
     ).stdout)
     packages = {package["id"]: package for package in metadata["packages"]}
     nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
@@ -94,7 +94,7 @@ def rust_crates() -> list[dict]:
     for package_id in linked:
         package = packages[package_id]
         folder = Path(package["manifest_path"]).parent
-        texts = [(path.name, path.read_text(errors="replace")) for path in sorted(folder.iterdir())
+        texts = [(path.name, path.read_text(encoding="utf-8", errors="replace")) for path in sorted(folder.iterdir())
                  if path.is_file() and LICENSE_FILE.match(path.name)]
         crates.append({"name": package["name"], "version": package["version"], "license": package["license"] or "",
                        "authors": ", ".join(package["authors"]), "texts": texts})
@@ -103,7 +103,7 @@ def rust_crates() -> list[dict]:
 
 def npm_packages() -> list[dict]:
     modules = ROOT / "frontend" / "node_modules"
-    manifest = json.loads((ROOT / "frontend" / "package.json").read_text())
+    manifest = json.loads((ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
     # @tailwindcss/vite generates CSS at build time; none of its code is bundled.
     pending = [name for name in manifest["dependencies"] if name != "@tailwindcss/vite"]
     found: dict[str, dict] = {}
@@ -112,8 +112,8 @@ def npm_packages() -> list[dict]:
         if name in found:
             continue
         folder = modules / name
-        package = json.loads((folder / "package.json").read_text())
-        texts = [(path.name, path.read_text(errors="replace")) for path in sorted(folder.iterdir())
+        package = json.loads((folder / "package.json").read_text(encoding="utf-8"))
+        texts = [(path.name, path.read_text(encoding="utf-8", errors="replace")) for path in sorted(folder.iterdir())
                  if path.is_file() and LICENSE_FILE.match(path.name)]
         found[name] = {"name": name, "version": package["version"], "license": package.get("license", ""), "texts": texts}
         pending.extend(package.get("dependencies", {}))
@@ -206,7 +206,7 @@ def main() -> int:
     OUTPUT.mkdir(parents=True, exist_ok=True)
     for old in OUTPUT.iterdir():
         old.unlink()
-    (OUTPUT / "FFMPEG.txt").write_text(ffmpeg_notice.read_text())
+    (OUTPUT / "FFMPEG.txt").write_text(ffmpeg_notice.read_text(encoding="utf-8"), encoding="utf-8")
     python, rust, npm = [python_runtime(), *python_packages()], rust_crates(), npm_packages()
     notices = "\n".join([
         "Klipp includes the following third-party software. FFmpeg, under the LGPL, is described in FFMPEG.txt.\n",
@@ -215,7 +215,7 @@ def main() -> int:
         section("JavaScript packages (interface)", npm),
         standard_texts(python + rust + npm),
     ])
-    (OUTPUT / "THIRD-PARTY-NOTICES.txt").write_text(notices)
+    (OUTPUT / "THIRD-PARTY-NOTICES.txt").write_text(notices, encoding="utf-8")
     print(f"Avvisi pronti: {OUTPUT}")
     return 0
 

@@ -58,16 +58,20 @@ jobs:
 
       - run: npm ci --prefix frontend
 
-      - name: Build the sidecar and export through it
-        run: |
-          python backend/build_sidecar.py
-          python backend/smoke_sidecar.py
+      - name: Build the sidecar and the license notices
+        run: python backend/build_sidecar.py
+
+      - name: Export through the sidecar
+        run: python backend/smoke_sidecar.py
 
       # The installer as users get it, unsigned: it has to install, carry the
       # notices, start the engine and leave nothing running once killed.
       - name: Build, install and start the Windows app
         shell: pwsh
         run: |
+          # Otherwise only the last command's exit code fails the step.
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ErrorActionPreference = "Stop"
           npm run tauri --prefix frontend -- build --bundles nsis
           $installer = Get-ChildItem frontend/src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
           Start-Process $installer.FullName -ArgumentList "/S" -Wait
