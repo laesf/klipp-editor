@@ -74,6 +74,11 @@ def main() -> int:
     if gpl:
         raise SystemExit(f"Il sidecar contiene componenti GPL: {gpl}. Esegui backend/build_ffmpeg.py con questo Python.")
 
+    # ctranslate2 loads every DLL in its folder, but Whisper runs on the CPU:
+    # NVIDIA's cuDNN is never called, and its license would ship with it.
+    for path in built.rglob("cudnn*.dll"):
+        path.unlink()
+
     # For the license notices: every native library the bundle carries.
     libraries = sorted({path.name for path in built.rglob("*") if path.suffix in (".dll", ".dylib", ".so")})
     print(f"Native libraries ({len(libraries)}): {', '.join(libraries)}")

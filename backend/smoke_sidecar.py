@@ -110,7 +110,7 @@ def main() -> int:
             print("analysis:", status, result.get("detail", f"{len(result.get('segments', []))} segments"))
             native = sorted({Path(path).name for path in loaded_libraries(process.pid)
                              if any(name in path.lower() for name in ("ctranslate2", "cudnn", "cublas", "iomp", "openblas"))})
-            assert any("ctranslate2" in name for name in native), native
+            assert any("ctranslate2" in name for name in native) and not any("cudnn" in name for name in native), native
             print("inference libraries loaded:", native)
             libraries = [path for path in loaded_libraries(process.pid) if "av" in path.lower()]
             assert libraries and not [path for path in libraries if "x264" in path or "x265" in path], libraries
