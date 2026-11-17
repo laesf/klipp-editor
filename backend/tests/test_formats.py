@@ -3,6 +3,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 from fractions import Fraction
 
+import av
 import imageio_ffmpeg
 import pytest
 from fastapi.testclient import TestClient
@@ -54,6 +55,12 @@ def sources(tmp_path_factory):
         "two_tracks": ffmpeg("two-tracks.mp4", "-map", "0:v", "-map", "0:a", "-map", "0:a", "-c", "copy"),
         "surround": ffmpeg("surround.mp4", "-c:v", "copy", "-af", "pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0", "-c:a", "aac"),
         "odd_rate": ffmpeg("odd-rate.mp4", "-r", "25/2", "-c:a", "copy"),
+        # iPhones record 10-bit HEVC with the HLG transfer by default.
+        "hlg": ffmpeg(
+            "hlg.mov", "-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le",
+            "-x265-params", "log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc",
+            "-tag:v", "hvc1", "-c:a", "copy",
+        ),
     }
 
 
@@ -148,6 +155,12 @@ def test_inspect_warns_about_audio_klipp_leaves_out(client, sources):
     surround = client.post("/inspect", json={"video_path": str(sources["surround"])}).json()
 
     assert plain["warnings"] == []
+    hlg = client.post("/inspect", json={"video_path": str(sources["hlg"])}).json()
+    assert hlg["premiere_problem"] is None
+    assert hlg["warnings"] == [
+        "Il video è in HDR. La sequenza Premiere usa l'originale; il video MP4 resta HDR ma viene ridotto "
+        "a 8 bit, quindi nelle sfumature (cielo, pareti, ombre) possono comparire bande."
+    ]
     assert two_tracks["warnings"] == ["Il file ha 2 tracce audio: Klipp analizza ed esporta solo la prima."]
     assert "6 canali" in surround["warnings"][0]
 
@@ -175,7 +188,7 @@ def test_premiere_export_refuses_sources_it_cannot_keep_in_sync(client, sources,
 
 
 def test_the_same_sources_still_render_to_mp4(client, sources, tmp_path):
-    for name in ("mkv", "variable"):
+    for name in ("mkv", "variable", "hlg"):
         assert export(client, sources[name], tmp_path / f"{name}.mp4").status_code == 200
 
 
@@ -187,3 +200,13 @@ def test_a_start_timecode_leaves_the_premiere_sequence_unchanged(client, sources
         return [[item.findtext(tag) for tag in ("start", "end", "in", "out")] for item in root.iter("clipitem")]
 
     assert clips("timecode") == clips("plain")
+
+
+def test_an_hdr_source_renders_to_8_bit_mp4_with_its_transfer_kept(client, sources, tmp_path):
+    """Players must still read HLG pixels as HLG: dropping the tags would shift every colour."""
+    assert export(client, sources["hlg"], tmp_path / "hlg.mp4").status_code == 200
+
+    with av.open(str(tmp_path / "hlg.mp4")) as container:
+        frame = next(container.decode(video=0))
+    assert frame.format.name == "yuv420p"
+    assert (frame.color_trc, frame.color_primaries, frame.colorspace) == (18, 9, 9)

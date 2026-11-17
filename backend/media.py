@@ -27,6 +27,8 @@ class MediaInfo:
     # Frames off the grid of the nominal rate, as phones and screen recorders
     # write when they skip frames. Cuts are counted in frames of that grid.
     variable_frame_rate: bool = False
+    # PQ or HLG transfer, as phones record HDR by default.
+    hdr: bool = False
 
     @property
     def fps(self) -> float:
@@ -35,6 +37,10 @@ class MediaInfo:
     @property
     def has_audio(self) -> bool:
         return self.audio_streams > 0
+
+
+# AVColorTransferCharacteristic values of SMPTE ST 2084 (PQ) and ARIB STD-B67 (HLG).
+_HDR_TRANSFERS = {16, 18}
 
 
 def _start(stream, fallback: float) -> float:
@@ -103,5 +109,6 @@ def probe(path: Path) -> MediaInfo:
             video_start=video_start - file_start,
             audio_offset=_start(audio, video_start) - video_start if audio else 0.0,
             container=container.format.name,
+            hdr=first_frame is not None and first_frame.color_trc in _HDR_TRANSFERS,
             variable_frame_rate=stream.time_base is not None and off_grid(times, stream.time_base, rate),
         )

@@ -222,6 +222,11 @@ def _media_warnings(info: MediaInfo) -> list[str]:
             f"La prima traccia audio ha {info.channels} canali: Klipp è pensato per audio mono o stereo "
             "e la sequenza Premiere potrebbe non corrispondere alla sorgente."
         )
+    if info.hdr:
+        warnings.append(
+            "Il video è in HDR. La sequenza Premiere usa l'originale; il video MP4 resta HDR ma viene ridotto "
+            "a 8 bit, quindi nelle sfumature (cielo, pareti, ombre) possono comparire bande."
+        )
     return warnings
 
 
