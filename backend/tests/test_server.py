@@ -1,5 +1,6 @@
 import errno
 import os
+import threading
 import time
 import xml.etree.ElementTree as ET
 from fractions import Fraction
@@ -39,7 +40,7 @@ def cancel_when(monkeypatch):
         def set_state_and_cancel(current, progress=None):
             set_job_state(current, progress)
             if current == status:
-                server._cancel_requested.set()
+                server._job().cancel.set()
 
         monkeypatch.setattr(server, "_set_job_state", set_state_and_cancel)
 
@@ -80,7 +81,7 @@ def duration_of(path):
 
 
 def assert_idle(client):
-    assert client.get("/progress").json()["status"] == "Inattivo"
+    assert client.get("/progress").json() == {"jobs": {}}
 
 
 def test_rejects_requests_without_the_session_token(client):
@@ -230,7 +231,7 @@ def test_cancel_is_a_no_op_when_idle(client):
 def test_analysis_can_be_cancelled(client, transcript, sample_video):
     transcript(
         [[("Uno", 0.5, 1.0)], [("Due", 2.0, 2.5)]],
-        on_segment=server._cancel_requested.set,
+        on_segment=lambda: server._job().cancel.set(),
     )
 
     response = client.post("/analyze", json=analyze_request(sample_video))
@@ -449,3 +450,92 @@ def test_a_full_disk_is_not_retried_with_the_software_encoder(monkeypatch, tmp_p
             encoder={"codec": "h264_videotoolbox", "bitrate": "3000k"}, threads=1, on_progress=lambda fraction: None,
         )
     assert encoders == ["h264_videotoolbox"]
+
+
+def run_in_thread(function):
+    results = []
+    thread = threading.Thread(target=lambda: results.append(function()))
+    thread.start()
+    return thread, results
+
+
+def wait_until(condition, timeout=10.0):
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.01)
+
+
+def test_a_second_video_waits_its_turn_and_can_be_cancelled_alone(client, transcript, sample_video):
+    release = threading.Event()
+    transcript([[("Uno", 0.5, 1.0)]], on_segment=lambda: release.wait(10))
+
+    first, first_result = run_in_thread(lambda: client.post("/analyze", json=analyze_request(sample_video, job_id="first")))
+    wait_until(lambda: server._transcription_lock.locked())
+    second, second_result = run_in_thread(lambda: client.post("/analyze", json=analyze_request(sample_video, job_id="second")))
+    wait_until(lambda: client.get("/progress").json()["jobs"].get("second", {}).get("status") == "In coda…")
+
+    assert client.post("/cancel", json={"job_id": "second"}).json() == {"cancelled": True}
+    second.join(10)
+    release.set()
+    first.join(10)
+
+    assert second_result[0].status_code == 409
+    assert first_result[0].status_code == 200
+    assert_idle(client)
+
+
+def test_a_job_id_already_running_is_refused(client, transcript, sample_video):
+    release = threading.Event()
+    transcript([[("Uno", 0.5, 1.0)]], on_segment=lambda: release.wait(10))
+    first, result = run_in_thread(lambda: client.post("/analyze", json=analyze_request(sample_video, job_id="same")))
+    wait_until(lambda: "same" in client.get("/progress").json()["jobs"])
+
+    assert client.post("/analyze", json=analyze_request(sample_video, job_id="same")).status_code == 409
+    release.set()
+    first.join(10)
+    assert result[0].status_code == 200
+
+
+def test_videos_render_one_at_a_time(client, monkeypatch, sample_video, tmp_path):
+    rendering = []
+    most = []
+
+    def render(ffmpeg, source, output, *args, **kwargs):
+        rendering.append(output)
+        most.append(len(rendering))
+        time.sleep(0.3)
+        output.write_bytes(b"video")
+        rendering.remove(output)
+
+    monkeypatch.setattr(server, "_render_with_fallback", render)
+    exports = [
+        run_in_thread(
+            lambda name=name: client.post(
+                "/export", json=export_request(sample_video, tmp_path / f"{name}.mp4", [(0.5, 2.0)], job_id=name)
+            )
+        )
+        for name in ("one", "two")
+    ]
+    for thread, _ in exports:
+        thread.join(10)
+
+    assert [results[0].status_code for _, results in exports] == [200, 200]
+    assert max(most) == 1
+    assert (tmp_path / "one.mp4").read_bytes() == (tmp_path / "two.mp4").read_bytes() == b"video"
+
+
+def test_the_same_video_queued_twice_is_transcribed_once(client, transcript, sample_video):
+    release = threading.Event()
+    model = transcript([[("Uno", 0.5, 1.0)]], on_segment=lambda: release.wait(10))
+
+    first, first_result = run_in_thread(lambda: client.post("/analyze", json=analyze_request(sample_video, job_id="first")))
+    wait_until(lambda: server._transcription_lock.locked())
+    second, second_result = run_in_thread(lambda: client.post("/analyze", json=analyze_request(sample_video, job_id="second")))
+    wait_until(lambda: client.get("/progress").json()["jobs"].get("second", {}).get("status") == "In coda…")
+    release.set()
+    first.join(10)
+    second.join(10)
+
+    assert first_result[0].json() == second_result[0].json()
+    assert model.calls == 1

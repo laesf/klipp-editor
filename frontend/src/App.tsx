@@ -203,8 +203,9 @@ export default function App() {
           const res = await fetch(`${base}/progress`, {
             headers: { Authorization: `Bearer ${backendConnection.token}` },
           });
-          const data = await res.json();
-          if (res.ok) {
+          // This screen runs one job at a time.
+          const [data] = Object.values((await res.json()).jobs ?? {}) as { progress: number | null; status: string }[];
+          if (res.ok && data) {
             setRenderProgress(typeof data.progress === "number" ? data.progress * 100 : 0);
             setRenderStatus(data.status || "Elaborazione in corso…");
           }

@@ -49,17 +49,25 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 
-_job_lock = threading.Lock()
-_state_lock = threading.Lock()
-_cancel_requested = threading.Event()
-_current_progress: float | None = 0.0
-_current_status = "Inizializzazione"
+class _Job:
+    def __init__(self, status: str) -> None:
+        self.status = status
+        self.progress: float | None = 0.0
+        self.cancel = threading.Event()
+
+
+# Every /analyze and /export request is a job, identified by the job_id the
+# app sends so it can follow and cancel each video of a batch. The request
+# thread runs the whole job, so helpers find it in _this_job.
+_jobs: dict[str, _Job] = {}
+_jobs_lock = threading.Lock()
+_this_job = threading.local()
 
 # Transcripts of recently analysed files, so trying another editing style on
-# the same video does not run the model again. Only touched while a job holds
-# _job_lock.
+# the same video does not run the model again.
 _TRANSCRIPT_CACHE_SIZE = 8
 _transcripts: OrderedDict[tuple, tuple[Transcript, float, np.ndarray]] = OrderedDict()
+_transcripts_lock = threading.Lock()
 # /inspect runs beside a job, so the probe cache has a lock of its own.
 _probes: dict[tuple, MediaInfo] = {}
 _probes_lock = threading.Lock()
@@ -71,35 +79,59 @@ _probes_lock = threading.Lock()
 _BATCH_SIZES = {"tiny": 4, "base": 4, "small": 4}
 
 
+def _job() -> _Job:
+    return _this_job.job
+
+
+def _wait_for(lock: threading.Lock, status: str) -> None:
+    """Take ``lock``, showing ``status`` while waiting and honouring cancellation."""
+    while not lock.acquire(timeout=0.25):
+        _set_job_state(status)
+        _raise_if_cancelled()
+
+
+# Videos are transcribed one at a time, in the order they arrive, while the
+# previous one renders. Measured on an 8-core M1 Pro with small (scratch
+# benchmark): two side by side finished a pair only 12-20% sooner, for up to
+# 1.5 GB more memory, and delayed the first result from 14.5 s to about 24 s.
+# With MP4 output it lost overall: the hardware encoder, the bottleneck,
+# started later.
+_transcription_lock = threading.Lock()
+# VideoToolbox encodes about 195 frames/s at 1080p on that machine whether one
+# or three renders share it, so a second render would only slow the first.
+_render_lock = threading.Lock()
+_download_lock = threading.Lock()
+
+
 def _set_job_state(status: str, progress: float | None = None) -> None:
-    global _current_status, _current_progress
-    with _state_lock:
-        _current_status = status
-        if progress is not None:
-            _current_progress = max(0.0, min(1.0, progress))
+    job = _job()
+    job.status = status
+    if progress is not None:
+        job.progress = max(0.0, min(1.0, progress))
 
 
 def _set_indeterminate_state(status: str) -> None:
-    global _current_status, _current_progress
-    with _state_lock:
-        _current_status = status
-        _current_progress = None
+    job = _job()
+    job.status = status
+    job.progress = None
 
 
-def _begin_job(status: str) -> None:
-    if not _job_lock.acquire(blocking=False):
-        raise HTTPException(status_code=409, detail="Un'altra elaborazione è già in corso.")
-    _cancel_requested.clear()
-    _set_job_state(status, 0.0)
+def _begin_job(job_id: str, status: str) -> None:
+    job = _Job(status)
+    with _jobs_lock:
+        if job_id in _jobs:
+            raise HTTPException(status_code=409, detail="Questa elaborazione è già in corso.")
+        _jobs[job_id] = job
+    _this_job.job = job
 
 
-def _end_job() -> None:
-    _set_job_state("Inattivo", 0.0)
-    _job_lock.release()
+def _end_job(job_id: str) -> None:
+    with _jobs_lock:
+        _jobs.pop(job_id, None)
 
 
 def _raise_if_cancelled() -> None:
-    if _cancel_requested.is_set():
+    if _job().cancel.is_set():
         raise JobCancelled
 
 
@@ -121,7 +153,11 @@ async def require_local_app_token(request: Request, call_next):
     return await call_next(request)
 
 
+_JOB_ID = Field(default_factory=lambda: secrets.token_hex(8), pattern=r"^[A-Za-z0-9_-]{1,64}$")
+
+
 class AnalyzeRequest(BaseModel):
+    job_id: str = _JOB_ID
     video_path: str = Field(min_length=1, max_length=4096)
     language: Literal["Auto-detect", "Italiano", "English"]
     model_size: Literal["tiny", "base", "small", "medium"]
@@ -140,6 +176,7 @@ class Segment(BaseModel):
 
 
 class ExportRequest(BaseModel):
+    job_id: str = _JOB_ID
     video_path: str = Field(min_length=1, max_length=4096)
     export_path: str = Field(min_length=1, max_length=4096)
     segments: list[Segment] = Field(min_length=1, max_length=100000)
@@ -255,36 +292,58 @@ def _transcript_key(path: Path, req: AnalyzeRequest) -> tuple:
     return (str(path), stat.st_size, stat.st_mtime_ns, req.model_size, req.language)
 
 
+def _cached_transcript(key: tuple) -> tuple[Transcript, float, np.ndarray] | None:
+    with _transcripts_lock:
+        if key in _transcripts:
+            _transcripts.move_to_end(key)
+            return _transcripts[key]
+    return None
+
+
 def _transcribe(path: Path, req: AnalyzeRequest) -> tuple[Transcript, float, np.ndarray]:
     key = _transcript_key(path, req)
-    if key in _transcripts:
-        _transcripts.move_to_end(key)
-        return _transcripts[key]
+    if cached := _cached_transcript(key):
+        return cached
 
     model_size = models.MODELS[req.model_size].size / 1e6
+    cancel = _job().cancel
 
     def report_download(fraction: float) -> None:
         _set_job_state(f"Download del modello vocale: {fraction * model_size:.0f} di {model_size:.0f} MB…", fraction)
 
-    if not models.is_installed(req.model_size):
-        report_download(0.0)
-    model_dir = models.ensure_model(req.model_size, should_cancel=_cancel_requested.is_set, on_progress=report_download)
-    _set_job_state("Estrazione audio…", 0.05)
-    audio = decode_audio(str(path), sampling_rate=SAMPLE_RATE)
-    _raise_if_cancelled()
-    _set_indeterminate_state("Caricamento del modello vocale…")
-    transcript = SemanticVideoEngine.transcribe(
-        audio,
-        str(model_dir),
-        language=_language_code(req.language),
-        should_cancel=_cancel_requested.is_set,
-        on_progress=lambda fraction: _set_job_state("Trascrizione…", 0.1 + 0.85 * fraction),
-        batch_size=_BATCH_SIZES.get(req.model_size),
-    )
-    _transcripts[key] = (transcript, len(audio) / SAMPLE_RATE, loudness_envelope(audio))
-    if len(_transcripts) > _TRANSCRIPT_CACHE_SIZE:
-        _transcripts.popitem(last=False)
-    return _transcripts[key]
+    _wait_for(_download_lock, "In coda…")
+    try:
+        if not models.is_installed(req.model_size):
+            report_download(0.0)
+        model_dir = models.ensure_model(req.model_size, should_cancel=cancel.is_set, on_progress=report_download)
+    finally:
+        _download_lock.release()
+    # Waiting jobs hold no audio: a long queue costs no memory.
+    _wait_for(_transcription_lock, "In coda…")
+    try:
+        # The same video may have been queued twice.
+        if cached := _cached_transcript(key):
+            return cached
+        _set_job_state("Estrazione audio…", 0.05)
+        audio = decode_audio(str(path), sampling_rate=SAMPLE_RATE)
+        _raise_if_cancelled()
+        _set_indeterminate_state("Caricamento del modello vocale…")
+        transcript = SemanticVideoEngine.transcribe(
+            audio,
+            str(model_dir),
+            language=_language_code(req.language),
+            should_cancel=cancel.is_set,
+            on_progress=lambda fraction: _set_job_state("Trascrizione…", 0.1 + 0.85 * fraction),
+            batch_size=_BATCH_SIZES.get(req.model_size),
+        )
+        result = (transcript, len(audio) / SAMPLE_RATE, loudness_envelope(audio))
+        with _transcripts_lock:
+            _transcripts[key] = result
+            if len(_transcripts) > _TRANSCRIPT_CACHE_SIZE:
+                _transcripts.popitem(last=False)
+        return result
+    finally:
+        _transcription_lock.release()
 
 
 def _language_code(language: str) -> str:
@@ -343,7 +402,7 @@ def detect_hardware_config(width: int = 1920, height: int = 1080, fps: float = 3
 
 
 @app.get("/health")
-def health():
+async def health():
     return {"status": "ok"}
 
 
@@ -363,7 +422,7 @@ def inspect_video(req: InspectRequest):
 
 @app.post("/analyze")
 def analyze_video(req: AnalyzeRequest):
-    _begin_job("Preparazione video…")
+    _begin_job(req.job_id, "Preparazione video…")
     try:
         video_path = _input_video(req.video_path)
         info = _media_info(video_path)
@@ -401,22 +460,30 @@ def analyze_video(req: AnalyzeRequest):
         raise _failure("l'analisi", exc) from exc
     finally:
         gc.collect()
-        _end_job()
+        _end_job(req.job_id)
 
 
+# Async, so the event loop answers at once even when every worker thread is
+# busy with a queued job.
 @app.get("/progress")
-def get_progress():
-    with _state_lock:
-        return {"progress": _current_progress, "status": _current_status}
+async def get_progress():
+    with _jobs_lock:
+        return {"jobs": {job_id: {"status": job.status, "progress": job.progress} for job_id, job in _jobs.items()}}
+
+
+class CancelRequest(BaseModel):
+    job_id: str | None = None
 
 
 @app.post("/cancel")
-def cancel_job():
-    if not _job_lock.locked():
-        return {"cancelled": False}
-    _cancel_requested.set()
-    _set_job_state("Annullamento…")
-    return {"cancelled": True}
+async def cancel_job(req: CancelRequest | None = None):
+    """Cancel one job, or every job when no job_id is given."""
+    with _jobs_lock:
+        jobs = [job for job_id, job in _jobs.items() if req is None or req.job_id in (None, job_id)]
+    for job in jobs:
+        job.cancel.set()
+        job.status = "Annullamento…"
+    return {"cancelled": bool(jobs)}
 
 
 def _ffmpeg_filter_number(value: float) -> str:
@@ -471,7 +538,7 @@ def _run_ffmpeg(command: list[str], output_path: Path, duration: float, on_progr
         try:
             assert process.stdout is not None
             for line in process.stdout:
-                if _cancel_requested.is_set():
+                if _job().cancel.is_set():
                     raise JobCancelled
                 key, separator, value = line.strip().partition("=")
                 if separator and key == "out_time_ms":
@@ -734,7 +801,7 @@ def _render_with_fallback(
 
 @app.post("/export")
 def export_video(req: ExportRequest):
-    _begin_job("Preparazione esportazione…")
+    _begin_job(req.job_id, "Preparazione esportazione…")
     temp_paths: list[Path] = []
     try:
         source_path = _input_video(req.video_path)
@@ -791,22 +858,26 @@ def export_video(req: ExportRequest):
                 )
 
             video_temp = temp_output(".mp4")
-            _render_with_fallback(
-                imageio_ffmpeg.get_ffmpeg_exe(),
-                source_path,
-                video_temp,
-                clips,
-                zooms,
-                width=target_width,
-                height=target_height,
-                rate=video.rate,
-                video_start=video.video_start,
-                sample_rate=video.sample_rate,
-                output_duration=float(output_duration),
-                encoder=encoder,
-                threads=min(os.cpu_count() or 4, 8),
-                on_progress=lambda fraction: _set_job_state("Rendering video…", fraction),
-            )
+            _wait_for(_render_lock, "In coda per il rendering…")
+            try:
+                _render_with_fallback(
+                    imageio_ffmpeg.get_ffmpeg_exe(),
+                    source_path,
+                    video_temp,
+                    clips,
+                    zooms,
+                    width=target_width,
+                    height=target_height,
+                    rate=video.rate,
+                    video_start=video.video_start,
+                    sample_rate=video.sample_rate,
+                    output_duration=float(output_duration),
+                    encoder=encoder,
+                    threads=min(os.cpu_count() or 4, 8),
+                    on_progress=lambda fraction: _set_job_state("Rendering video…", fraction),
+                )
+            finally:
+                _render_lock.release()
             _raise_if_cancelled()
             outputs["video"] = (video_temp, output_path)
         if req.generate_srt:
@@ -851,7 +922,7 @@ def export_video(req: ExportRequest):
                 except OSError:
                     pass
         finally:
-            _end_job()
+            _end_job(req.job_id)
 
 
 def _exit_when_stdin_closes() -> None:
