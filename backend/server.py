@@ -1,6 +1,7 @@
 """Local API used by the Klipp desktop application."""
 
 import errno
+import functools
 import gc
 import os
 import platform
@@ -350,36 +351,57 @@ def _language_code(language: str) -> str:
     return {"Italiano": "it", "English": "en", "Auto-detect": "auto"}[language]
 
 
-def _software_encoder_config() -> dict:
-    return {
-        "codec": "libx264",
-        "preset": "medium",
-        "ffmpeg_params": ["-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart"],
-    }
+def ffmpeg_executable() -> str:
+    """The FFmpeg that renders: $KLIPP_FFMPEG, the LGPL build inside the sidecar, or imageio-ffmpeg's in development."""
+    if path := os.environ.get("KLIPP_FFMPEG"):
+        return path
+    if getattr(sys, "frozen", False):
+        return str(Path(sys._MEIPASS) / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg"))
+    import imageio_ffmpeg
+
+    return imageio_ffmpeg.get_ffmpeg_exe()
 
 
-def detect_hardware_config(width: int = 1920, height: int = 1080, fps: float = 30.0) -> dict:
-    """Choose an encoder present in the bundled FFmpeg; rendering has a CPU fallback."""
-    # Keep a similar bits-per-pixel budget across common resolutions instead
-    # of using one low bitrate for both HD and 4K exports.
-    bitrate_kbps = max(3000, min(50000, int(round(width * height * fps * 0.12 / 1000))))
-    bitrate = f"{bitrate_kbps}k"
+@functools.cache
+def _available_encoders() -> str:
     try:
-        import imageio_ffmpeg
-
-        ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
-        result = subprocess.run(
-            [ffmpeg_exe, "-hide_banner", "-encoders"],
+        return subprocess.run(
+            [ffmpeg_executable(), "-hide_banner", "-encoders"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
             timeout=5,
             check=False,
-        )
-        encoders = result.stdout
-    except Exception:
-        return _software_encoder_config()
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
+
+def _bitrate(width: int, height: int, fps: float) -> str:
+    # Keep a similar bits-per-pixel budget across common resolutions instead
+    # of using one low bitrate for both HD and 4K exports.
+    return f"{max(3000, min(50000, int(round(width * height * fps * 0.12 / 1000))))}k"
+
+
+def _software_encoder_config(bitrate: str) -> dict:
+    """The CPU encoder of this FFmpeg.
+
+    Development builds have libx264. The LGPL build Klipp ships has none, so
+    it asks the system: VideoToolbox may fall back to Apple's software
+    encoder, and Media Foundation has one on every Windows but the N editions.
+    """
+    common = ["-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+    if "libx264" in _available_encoders() or platform.system() not in ("Darwin", "Windows"):
+        return {"codec": "libx264", "preset": "medium", "ffmpeg_params": ["-crf", "18", *common]}
+    if platform.system() == "Darwin":
+        return {"codec": "h264_videotoolbox", "bitrate": bitrate, "ffmpeg_params": ["-allow_sw", "1", *common]}
+    return {"codec": "h264_mf", "bitrate": bitrate, "ffmpeg_params": common}
+
+
+def detect_hardware_config(width: int = 1920, height: int = 1080, fps: float = 30.0) -> dict:
+    """Choose an encoder present in the bundled FFmpeg; rendering has a CPU fallback."""
+    bitrate = _bitrate(width, height, fps)
+    encoders = _available_encoders()
     candidates = []
     if platform.system() == "Darwin":
         candidates.append(("h264_videotoolbox", {"bitrate": bitrate}))
@@ -398,7 +420,7 @@ def detect_hardware_config(width: int = 1920, height: int = 1080, fps: float = 3
                 **options,
                 "ffmpeg_params": ["-pix_fmt", "yuv420p", "-movflags", "+faststart"],
             }
-    return _software_encoder_config()
+    return _software_encoder_config(bitrate)
 
 
 @app.get("/health")
@@ -790,13 +812,12 @@ def _render_with_fallback(
     except JobCancelled:
         raise
     except Exception as exc:
+        software = _software_encoder_config(encoder.get("bitrate") or _bitrate(width, height, float(rate)))
         # The software encoder would only fill the same disk, more slowly.
-        if encoder["codec"] == "libx264" or _out_of_space(exc):
+        if encoder == software or _out_of_space(exc):
             raise
         output_path.unlink(missing_ok=True)
-        _run_ffmpeg_render(
-            ffmpeg_exe, source_path, output_path, clips, zooms, encoder=_software_encoder_config(), **options
-        )
+        _run_ffmpeg_render(ffmpeg_exe, source_path, output_path, clips, zooms, encoder=software, **options)
 
 
 @app.post("/export")
@@ -846,8 +867,6 @@ def export_video(req: ExportRequest):
 
         outputs: dict[str, tuple[Path, Path] | None] = {"video": None, "srt": None, "premiere_xml": None}
         if render:
-            import imageio_ffmpeg
-
             encoder = detect_hardware_config(target_width, target_height, float(video.rate))
             needed = _render_space(video, float(output_duration), encoder)
             if shutil.disk_usage(output_path.parent).free < needed:
@@ -861,7 +880,7 @@ def export_video(req: ExportRequest):
             _wait_for(_render_lock, "In coda per il rendering…")
             try:
                 _render_with_fallback(
-                    imageio_ffmpeg.get_ffmpeg_exe(),
+                    ffmpeg_executable(),
                     source_path,
                     video_temp,
                     clips,

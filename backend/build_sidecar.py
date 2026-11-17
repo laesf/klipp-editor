@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
 OUTPUT = ROOT / "frontend" / "src-tauri" / "binaries" / "server-backend"
 ENTITLEMENTS = BACKEND / "entitlements.plist"
+FFMPEG = BACKEND / "build" / "ffmpeg" / "bin" / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg")
 
 
 def main() -> int:
@@ -22,6 +23,8 @@ def main() -> int:
         help="macOS signing identity applied to every bundled binary (default: $APPLE_SIGNING_IDENTITY)",
     )
     args = parser.parse_args()
+    if not FFMPEG.is_file():
+        raise SystemExit("Manca FFmpeg LGPL: esegui prima backend/build_ffmpeg.py.")
 
     build_root = BACKEND / "build"
     dist_root = BACKEND / "dist"
@@ -47,8 +50,12 @@ def main() -> int:
         "faster_whisper",
         "--collect-all",
         "ctranslate2",
-        "--collect-all",
+        # Development renders with imageio-ffmpeg's GPL executable; the app
+        # ships the LGPL one from build_ffmpeg.py.
+        "--exclude-module",
         "imageio_ffmpeg",
+        "--add-binary",
+        f"{FFMPEG}{os.pathsep}.",
         "--collect-all",
         "uvicorn",
     ]
@@ -60,6 +67,10 @@ def main() -> int:
     executable = built / ("server-backend.exe" if sys.platform == "win32" else "server-backend")
     if not executable.is_file():
         raise FileNotFoundError(f"PyInstaller non ha prodotto {executable}")
+
+    gpl = [path.name for path in built.rglob("*") if any(name in path.name for name in ("x264", "x265", "imageio_ffmpeg"))]
+    if gpl:
+        raise SystemExit(f"Il sidecar contiene componenti GPL: {gpl}. Esegui backend/build_ffmpeg.py con questo Python.")
 
     shutil.rmtree(OUTPUT, ignore_errors=True)
     # Tauri's resource bundler cannot copy symlinks, which PyInstaller uses on

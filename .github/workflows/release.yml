@@ -63,6 +63,14 @@ jobs:
       - name: Install Python build and test dependencies
         run: python -m pip install -r backend/requirements-dev.txt
 
+      # FFmpeg's x86 assembly needs NASM; Apple Silicon and Windows do not.
+      - name: Install NASM
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        run: brew install nasm
+
+      - name: Build the LGPL FFmpeg and PyAV
+        run: python backend/build_ffmpeg.py
+
       - name: Test the backend
         run: python -m pytest
         working-directory: backend

@@ -33,6 +33,11 @@ jobs:
 
       - run: python -m pip install -r backend/requirements-dev.txt
 
+      # Replaces PyPI's PyAV with one built on the LGPL FFmpeg the app ships,
+      # so the tests and the sidecar use the same libraries.
+      - name: Build the LGPL FFmpeg and PyAV
+        run: python backend/build_ffmpeg.py
+
       - run: python -m pytest
         working-directory: backend
 

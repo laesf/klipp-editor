@@ -432,7 +432,7 @@ def test_render_space_counts_what_the_render_writes_at_its_peak():
     # Two copies of the picture at the target bitrate: the rendered parts and the joined file.
     assert server._render_space(info, 80.0, {"codec": "h264_videotoolbox", "bitrate": "7465k"}) == int(2 * 7_465_000 / 8 * 80 + sound)
     # The software encoder's size is unknown, so only the sound is certain.
-    assert server._render_space(info, 80.0, server._software_encoder_config()) == int(sound)
+    assert server._render_space(info, 80.0, {"codec": "libx264", "preset": "medium"}) == int(sound)
 
 
 def test_a_full_disk_is_not_retried_with_the_software_encoder(monkeypatch, tmp_path):
@@ -450,6 +450,30 @@ def test_a_full_disk_is_not_retried_with_the_software_encoder(monkeypatch, tmp_p
             encoder={"codec": "h264_videotoolbox", "bitrate": "3000k"}, threads=1, on_progress=lambda fraction: None,
         )
     assert encoders == ["h264_videotoolbox"]
+
+
+@pytest.mark.parametrize(
+    ("system", "software"), [("Darwin", ["h264_videotoolbox", "-allow_sw"]), ("Windows", ["h264_mf", "-pix_fmt"])]
+)
+def test_without_libx264_a_failed_render_retries_with_the_system_software_encoder(monkeypatch, tmp_path, system, software):
+    # Klipp's LGPL FFmpeg has no libx264.
+    monkeypatch.setattr(server, "_available_encoders", lambda: "h264_videotoolbox h264_nvenc h264_mf aac")
+    monkeypatch.setattr(server.platform, "system", lambda: system)
+    attempts = []
+
+    def render(*args, encoder, **kwargs):
+        attempts.append([encoder["codec"], encoder["ffmpeg_params"][0]])
+        if len(attempts) == 1:
+            raise server.RenderFailed("Error while opening encoder")
+
+    monkeypatch.setattr(server, "_run_ffmpeg_render", render)
+    server._render_with_fallback(
+        "ffmpeg", tmp_path / "in.mp4", tmp_path / "out.mp4", [], [],
+        width=1920, height=1080, rate=Fraction(30), video_start=0.0, sample_rate=48000, output_duration=1.0,
+        encoder=server.detect_hardware_config(1920, 1080, 30.0), threads=1, on_progress=lambda fraction: None,
+    )
+    assert attempts[1] == software
+    assert attempts[0] != attempts[1]
 
 
 def run_in_thread(function):
