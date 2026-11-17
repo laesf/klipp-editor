@@ -4,7 +4,8 @@ Not run automatically: it needs Premiere. Steps, from the repository root
 with the backend environment:
 
 1. Generate the test sources, each with the XML the exporter writes for a
-   fixed list of cuts (``<source>.xml``):
+   fixed list of cuts (``<source>.xml``). The XML holds absolute paths, so
+   generate them on the machine that runs Premiere:
 
        .venv/bin/python benchmarks/premiere/roundtrip.py sources <folder>
 
@@ -20,6 +21,12 @@ with the backend environment:
 
    The command prints the measurements as JSON and exits with 1 if any check
    fails. Record the Premiere version and operating system with the result.
+
+   With every sequence exported into one folder, each file named like its
+   XML (``rate-25.xml`` -> ``rate-25.mp4`` or ``.mov``), one command checks
+   them all and lists the ones still missing:
+
+       .venv/bin/python benchmarks/premiere/roundtrip.py report <folder> <exports> --output results.json
 
 A pass needs every frame to match the XML, no repeated or unreadable frames,
 and the sound within one sample of its picture. A pass shows that this
@@ -95,6 +102,26 @@ def failures(report: dict) -> list[str]:
     return problems
 
 
+def report_folder(kit: Path, exports: Path, output: Path | None) -> bool:
+    """Check each export against its XML and source; True when all are present and pass."""
+    results = {}
+    for xml in sorted(kit.glob("*.xml")):
+        source = next(path for path in kit.iterdir() if path.stem == xml.stem and path.suffix in {".mp4", ".mov"})
+        exported = [path for path in exports.iterdir() if path.stem == xml.stem and path.suffix.lower() in {".mp4", ".mov"}]
+        if not exported:
+            results[xml.stem] = None
+            print(f"{'MISSING':<8}{xml.stem}")
+            continue
+        report = media_kit.check_export(xml, source, exported[0])
+        report["failures"] = failures(report)
+        results[xml.stem] = report
+        status = "FAIL" if report["failures"] else "OK"
+        print(f"{status:<8}{xml.stem}" + "".join(f"\n{'':<8}{problem}" for problem in report["failures"]))
+    if output:
+        output.write_text(json.dumps(results, indent=1), encoding="utf-8")
+    return all(report is not None and not report["failures"] for report in results.values())
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -104,11 +131,17 @@ def main() -> None:
     verify.add_argument("source", type=Path)
     verify.add_argument("xml", type=Path)
     verify.add_argument("exported", type=Path)
+    report = commands.add_parser("report", help="check every export in a folder against the test sources")
+    report.add_argument("folder", type=Path, help="the folder written by the sources command")
+    report.add_argument("exports", type=Path, help="the files exported by Premiere, named like their XML")
+    report.add_argument("--output", type=Path, help="write all measurements as JSON")
     args = parser.parse_args()
 
     if args.command == "sources":
         write_sources(args.folder)
         return
+    if args.command == "report":
+        sys.exit(0 if report_folder(args.folder, args.exports, args.output) else 1)
     report = media_kit.check_export(args.xml, args.source, args.exported)
     report["failures"] = failures(report)
     print(json.dumps(report, indent=1))
