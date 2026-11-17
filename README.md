@@ -1,6 +1,6 @@
 # Klipp
 
-Klipp is a desktop video editor for Windows and macOS. Choose a Natural or Dynamic editing style, or customize the editing controls, then Klipp transcribes the speech locally and automatically exports a finished MP4. You can optionally review the proposed cuts first, create SRT subtitles, or export a Premiere Pro compatible XML sequence. Its automatic edits are based on speech, pauses, and filler words; it does not yet select scenes or shots by visual content.
+Klipp is a desktop video editor for Windows and macOS. Choose a Natural or Dynamic editing style, or customize the editing controls, then Klipp transcribes the speech locally and exports a Premiere Pro XML sequence or a finished MP4. You can optionally review the proposed cuts of a single video first, and create SRT subtitles. Several videos chosen together are processed one after another and saved into a folder, without replacing existing files. Its automatic edits are based on speech, pauses, and filler words; it does not yet select scenes or shots by visual content.
 
 Video and audio are processed on the user's computer. The selected Whisper model is downloaded from Hugging Face the first time it is needed, at a pinned revision, and checked against known SHA-256 digests before use. Models are stored in a `models` folder in the app data folder (`~/Library/Application Support/com.klipp.app` on macOS, `%LOCALAPPDATA%\com.klipp.app` on Windows), or in `KLIPP_MODEL_DIR` when the backend runs on its own. The first analysis with each model therefore needs an internet connection; an interrupted download resumes where it stopped, and installed models work offline.
 
@@ -26,7 +26,13 @@ python -m pip install -r backend/requirements-dev.txt
 
 In development on macOS the Rust host runs the API with `.venv/bin/python`; on Windows it uses the `python` on `PATH`, so start the app from the activated environment.
 
-Tauri checks that the bundled sidecar exists even in development, so build it once:
+The app ships an LGPL build of FFmpeg instead of the GPL builds that come with PyAV and imageio-ffmpeg on PyPI. Build it once per environment: it compiles FFmpeg 8.1.3 on macOS (NASM is needed on Intel Macs) or downloads a pinned LGPL build on Windows, then compiles PyAV against it and installs it into the active environment:
+
+```sh
+python backend/build_ffmpeg.py
+```
+
+Tauri checks that the bundled sidecar exists even in development, so build it once. It also writes the license notices bundled with the app (`frontend/src-tauri/binaries/licenses`), which list the npm packages and Rust crates, so run `npm ci` in `frontend` first:
 
 ```sh
 python backend/build_sidecar.py
@@ -56,18 +62,20 @@ Run from the repository root in a terminal with the Python dependencies installe
 Windows x64:
 
 ```powershell
+python backend/build_ffmpeg.py
+npm ci --prefix frontend
 python backend/build_sidecar.py
 cd frontend
-npm ci
 npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis
 ```
 
 macOS Apple Silicon:
 
 ```sh
+python backend/build_ffmpeg.py
+npm ci --prefix frontend
 python backend/build_sidecar.py
 cd frontend
-npm ci
 npm run tauri build -- --target aarch64-apple-darwin --bundles dmg
 ```
 
@@ -90,6 +98,32 @@ Configure these GitHub Actions secrets:
 | `APPLE_PASSWORD` | App-specific Apple password |
 | `APPLE_TEAM_ID` | Apple Developer Team ID |
 
-## Release checks still requiring real machines
+## Licenses
 
-Before publishing a release, install each generated package on a clean Windows machine, an Intel Mac, and an Apple Silicon Mac. Exercise first-run model download, offline startup after the model is cached, video preview, edits around fillers, MP4/SRT export, and XML import in the supported Premiere Pro versions. Code signing and notarization also need to be confirmed from the downloaded release artifacts.
+Every bundle carries a `licenses` folder (`Klipp.app/Contents/Resources/licenses` on macOS, next to `klipp.exe` on Windows):
+
+- `FFMPEG.txt`: the FFmpeg version, its license (LGPL 2.1 or later on macOS, LGPL 3 or later on Windows, where the build links libraries that require version 3), the build configuration and where the source is published;
+- `THIRD-PARTY-NOTICES.txt`: CPython, the Python packages the engine imports, the Rust crates linked into the app and the npm packages bundled into the interface, with their license files.
+
+`build_ffmpeg.py` also collects the corresponding source in `backend/build/ffmpeg-sources`: the FFmpeg and PyAV source archives, on Windows the build scripts that pin each library linked in, the build script and its configuration. The release workflow attaches it to the draft release as `ffmpeg-sources-<target>.zip`.
+
+## Checks on other machines
+
+CI builds, installs and starts the unsigned Windows installer on every push, and keeps it as the `windows-installer` artifact of the run for seven days. These checks need hardware or software that CI does not have.
+
+**Windows app.** On a Windows 10 or 11 PC without development tools, download the installer from the latest green CI run, then:
+
+1. run it: without a signature Windows SmartScreen warns about an unknown publisher (More info > Run anyway); note the Windows version and the warning shown;
+2. open Klipp: the start button changes from "Avvio motore…" within about a minute on the first start;
+3. import an MP4 recorded with a phone or OBS, enable "Rivedi i tagli", analyse it (the first analysis downloads the model), play the preview and export for Premiere and as MP4;
+4. choose three videos at once and export them into a folder; cancel one while it waits;
+5. end `server-backend.exe` in Task Manager during an analysis: the app says the engine stopped; "Riavvia il motore" brings it back and "Riprova quelli non riusciti" finishes the batch;
+6. close Klipp: no `server-backend.exe` stays in Task Manager.
+
+Send `%LOCALAPPDATA%\com.klipp.app\logs\backend.log` with the result: it names the encoder each render used.
+
+**Premiere Pro import.** On the machine with Premiere, with the development environment installed, follow the steps at the top of `benchmarks/premiere/roundtrip.py`. In short: `roundtrip.py sources <folder>` writes 14 test sources and their XML; import each XML, export it with Match Sequence Settings into one folder, then `roundtrip.py report <folder> <exports> --output results.json` checks every frame and the audio and lists the missing exports.
+
+**Other hardware.** With the development environment, `python benchmarks/batch/run.py --model small --output batch.json` measures a batch of three videos one after another and queued, with peak memory and how fast the interface would get progress. Useful on 8 GB machines and on Windows; send the JSON.
+
+**Releases.** Code signing, notarization and the downloaded release artifacts can be checked only once signing credentials exist, on a clean Windows PC, an Intel Mac and an Apple Silicon Mac.

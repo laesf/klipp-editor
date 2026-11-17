@@ -74,6 +74,10 @@ def main() -> int:
     if gpl:
         raise SystemExit(f"Il sidecar contiene componenti GPL: {gpl}. Esegui backend/build_ffmpeg.py con questo Python.")
 
+    # For the license notices: every native library the bundle carries.
+    libraries = sorted({path.name for path in built.rglob("*") if path.suffix in (".dll", ".dylib", ".so")})
+    print(f"Native libraries ({len(libraries)}): {', '.join(libraries)}")
+
     shutil.rmtree(OUTPUT, ignore_errors=True)
     # Tauri's resource bundler cannot copy symlinks, which PyInstaller uses on
     # macOS for libraries vendored by packages, so copy their targets instead.

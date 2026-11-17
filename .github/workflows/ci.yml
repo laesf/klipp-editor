@@ -80,6 +80,13 @@ jobs:
           Write-Output "Installed at $($app.FullName)"
           python backend/smoke_app.py $app.FullName
 
+      # So the installer can be tried on a real Windows PC.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: frontend/src-tauri/target/release/bundle/nsis/*-setup.exe
+          retention-days: 7
+
   desktop:
     name: Frontend and Tauri host
     runs-on: ubuntu-latest

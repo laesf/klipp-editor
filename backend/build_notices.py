@@ -37,6 +37,8 @@ def _normal(name: str) -> str:
 def python_packages() -> list[dict]:
     pending = [Requirement(line).name for line in (ROOT / "backend" / "requirements.txt").read_text(encoding="utf-8").splitlines()
                if line.strip() and not line.startswith("#")]
+    # The sidecar's launcher is PyInstaller's bootloader.
+    pending.append("pyinstaller")
     seen: dict[str, dict] = {}
     while pending:
         name = _normal(pending.pop())
@@ -57,6 +59,8 @@ def python_packages() -> list[dict]:
             "authors": metadata.get("Author") or metadata.get("Author-email") or "",
             "texts": texts,
         }
+        if name == "pyinstaller":
+            continue  # only its bootloader ships, not its build-time dependencies
         for requirement in distribution.requires or []:
             requirement = Requirement(requirement)
             if requirement.marker is None or requirement.marker.evaluate({"extra": ""}):
