@@ -833,9 +833,9 @@ export default function App() {
           {/* Step 3: cut review */}
           {appStep === "editor" && (
             <div className="w-full h-[75vh] flex bg-bg-elevated border border-border-glass rounded-3xl overflow-hidden animate-in fade-in slide-in-from-bottom-8 duration-500 shadow-2xl relative">
-              {errorMsg && (
+              {(backendError || errorMsg) && (
                 <div role="alert" className="absolute top-3 left-1/2 -translate-x-1/2 z-40 max-w-[90%] rounded-lg border border-danger bg-bg-base px-4 py-2 text-sm text-danger shadow-xl">
-                  {errorMsg}
+                  {backendError || errorMsg}
                 </div>
               )}
               {/* Video preview */}
@@ -968,7 +968,7 @@ export default function App() {
                   </button>
                   <button
                     onClick={handleExport}
-                    disabled={!hasSelectedSegments || Boolean(premiereProblem)}
+                    disabled={!hasSelectedSegments || Boolean(premiereProblem) || !backendConnection}
                     title={premiereProblem ?? undefined}
                     className={`flex-1 py-3 font-bold rounded-xl transition-all text-sm ${hasSelectedSegments && !premiereProblem ? "bg-accent text-bg-base hover:shadow-[0_0_20px_rgba(220,195,170,0.4)] cursor-pointer" : "bg-bg-glass text-text-tertiary cursor-not-allowed"}`}
                   >
