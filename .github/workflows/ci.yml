@@ -1,8 +1,9 @@
 name: CI
 
 on:
+  # Every branch, so work is tested before a pull request exists.
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
   # The release workflow runs these checks before it builds installers.
   workflow_call:
