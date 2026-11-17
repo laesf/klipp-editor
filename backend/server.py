@@ -534,7 +534,11 @@ def _render_chunk(
             )
         video_filter += (
             f"crop={width}:{height}:floor((iw-{width})/2):floor((ih-{height})/2),"
-            f"setsar=1,format=yuv420p[v{index}]"
+            f"setsar=1,format=yuv420p,"
+            # The decoder has already turned the picture upright. FFmpeg 7.1
+            # still passes the source rotation on when a clip starts at the
+            # first frame, and players would then turn it a second time.
+            f"sidedata=mode=delete:type=DISPLAYMATRIX[v{index}]"
         )
         filters.append(video_filter)
 

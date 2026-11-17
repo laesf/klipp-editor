@@ -324,16 +324,19 @@ def test_long_timelines_are_rendered_in_chunks_and_joined_seamlessly(client, mon
     assert [path.name for path in tmp_path.iterdir()] == ["out.mp4"]
 
 
-def test_exports_rotated_phone_footage_upright(client, video_factory, tmp_path):
+@pytest.mark.parametrize("first_cut", [0.0, 0.2])
+def test_exports_rotated_phone_footage_upright(client, video_factory, tmp_path, first_cut):
     source = video_factory("portrait.mp4", duration=3, rotation=90)
     output = tmp_path / "out.mp4"
 
-    response = client.post("/export", json=export_request(source, output, [(0.2, 1.0), (1.5, 2.5)], apply_zoom=True))
+    response = client.post("/export", json=export_request(source, output, [(first_cut, 1.0), (1.5, 2.5)], apply_zoom=True))
 
     assert response.status_code == 200, response.text
     with av.open(str(output)) as container:
         stream = container.streams.video[0]
         assert (stream.codec_context.width, stream.codec_context.height) == (240, 320)
+        # The pixels are already upright: a rotation left in the file would turn them again.
+        assert next(container.decode(stream)).rotation == 0
 
 
 def test_export_rejects_invalid_timelines(client, sample_video, tmp_path):
