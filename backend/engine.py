@@ -200,6 +200,7 @@ class SemanticVideoEngine:
                     end = min(end, block["end"] + silence / 2)
             candidates.append((start, end, block["words"]))
 
+        threshold = cls._speech_threshold(loudness) if loudness is not None and len(loudness) else None
         result = []
         for start, end, words in candidates:
             cursor = start
@@ -231,12 +232,19 @@ class SemanticVideoEngine:
                     for word in words
                     if interval_start - 0.005 <= (word.start + word.end) / 2 <= interval_end + 0.005
                 ]
-                if interval_words and interval_end - interval_start >= min_clip_duration:
+                if not interval_words or interval_end - interval_start < min_clip_duration:
+                    continue
+                pieces = [(interval_start, interval_end)]
+                if threshold is not None:
+                    pieces = cls._split_on_silence(
+                        interval_start, interval_end, loudness, threshold, max_pause, pre_pad, post_pad, min_clip_duration
+                    )
+                for piece_start, piece_end, piece_words in cls._assign_words(pieces, interval_words):
                     result.append(
                         {
-                            "start": interval_start,
-                            "end": interval_end,
-                            "text": " ".join(word.text.strip() for word in interval_words),
+                            "start": piece_start,
+                            "end": piece_end,
+                            "text": " ".join(word.text.strip() for word in piece_words),
                         }
                     )
 
@@ -257,10 +265,68 @@ class SemanticVideoEngine:
         return result
 
     @classmethod
+    def _speech_threshold(cls, loudness: np.ndarray) -> float:
+        return max(float(np.percentile(loudness, 10)) * cls.SPEECH_ABOVE_FLOOR, cls.MIN_SPEECH_LEVEL)
+
+    @staticmethod
+    def _split_on_silence(
+        start: float,
+        end: float,
+        loudness: np.ndarray,
+        threshold: float,
+        max_pause: float,
+        pre_pad: float,
+        post_pad: float,
+        min_clip_duration: float,
+    ) -> list[tuple[float, float]]:
+        """Cut the pauses the audio has inside one kept interval.
+
+        On spontaneous speech Whisper often stretches a word over the pause
+        and the hesitation next to it, so a pause can hide inside the word
+        timestamps; the gap rule in plan_cuts never sees it.
+        """
+        first = int(start / LOUDNESS_FRAME)
+        quiet = loudness[first : int(end / LOUDNESS_FRAME)] < threshold
+        # Runs of quiet frames, as [begin, end) frame indices within the interval.
+        edges = np.flatnonzero(np.diff(np.concatenate(([0], quiet.astype(np.int8), [0]))))
+        pieces, cursor = [], start
+        for begin, stop in zip(edges[::2], edges[1::2]):
+            if begin == 0 or stop == len(quiet) or (stop - begin) * LOUDNESS_FRAME <= max_pause:
+                continue
+            cut_start = (first + begin) * LOUDNESS_FRAME + post_pad
+            cut_end = (first + stop) * LOUDNESS_FRAME - pre_pad
+            if cut_start - cursor >= min_clip_duration and end - cut_end >= min_clip_duration:
+                pieces.append((cursor, cut_start))
+                cursor = cut_end
+        pieces.append((cursor, end))
+        return pieces
+
+    @staticmethod
+    def _assign_words(pieces: list[tuple[float, float]], words: list[Word]) -> list[tuple[float, float, list[Word]]]:
+        """Give each word to the piece it overlaps most.
+
+        A piece no word is given to is still sound, so it is kept, labelled
+        with the word that overlaps it most.
+        """
+        if len(pieces) == 1:
+            return [(*pieces[0], words)]
+
+        def overlap(piece: tuple[float, float], word: Word) -> float:
+            return min(piece[1], word.end) - max(piece[0], word.start)
+
+        given: list[list[Word]] = [[] for _ in pieces]
+        for word in words:
+            given[max(range(len(pieces)), key=lambda index: overlap(pieces[index], word))].append(word)
+        return [
+            (start, end, piece_words or [max(words, key=lambda word: overlap((start, end), word))])
+            for (start, end), piece_words in zip(pieces, given)
+        ]
+
+    @classmethod
     def _fit_to_speech(
         cls, segments: list[dict[str, Any]], loudness: np.ndarray, pre_pad: float, post_pad: float, min_clip_duration: float
     ) -> None:
-        threshold = max(float(np.percentile(loudness, 10)) * cls.SPEECH_ABOVE_FLOOR, cls.MIN_SPEECH_LEVEL)
+        threshold = cls._speech_threshold(loudness)
         for segment in segments:
             first = int(segment["start"] / LOUDNESS_FRAME)
             frames = loudness[first : int(segment["end"] / LOUDNESS_FRAME)]

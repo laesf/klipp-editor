@@ -174,6 +174,26 @@ def test_keeps_boundaries_that_are_already_silent():
     assert cut(*speech, remove_fillers=False, loudness=loudness) == cut(*speech, remove_fillers=False)
 
 
+def test_cuts_a_pause_hidden_inside_a_word_timestamp():
+    # On real speech Whisper stretched "sappiamo" over a 1 s pause and the hesitation after it.
+    speech = [("Come", 0.5, 0.9), ("sappiamo", 1.0, 3.2), ("oggi", 3.2, 3.6)]
+    loudness = envelope(10, [(0.5, 1.5), (2.6, 3.6)])
+
+    first, second = cut(speech, remove_fillers=False, loudness=loudness)
+
+    assert first["end"] == pytest.approx(1.5 + 0.2)
+    assert second["start"] == pytest.approx(2.6 - 0.1)
+    assert first["text"] == "Come"
+    assert second["text"] == "sappiamo oggi"
+
+
+def test_keeps_short_silences_inside_words():
+    speech = [("Uno", 0.5, 1.6)]
+    loudness = envelope(10, [(0.5, 0.9), (1.3, 1.6)])
+
+    assert len(cut(speech, remove_fillers=False, loudness=loudness)) == 1
+
+
 def test_snapping_never_overlaps_neighbouring_segments():
     speech = [("Uno.", 1.0, 1.5), ("Due", 1.6, 2.0)]
     loudness = envelope(10, [(0.8, 1.58), (1.52, 2.3)])
