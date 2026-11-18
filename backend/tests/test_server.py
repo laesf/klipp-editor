@@ -171,14 +171,12 @@ def test_another_model_or_a_changed_file_is_transcribed_again(client, transcript
     assert model.calls == 3
 
 
-def test_medium_is_transcribed_without_batching(client, transcript, sample_video):
+@pytest.mark.parametrize("model_size", ["tiny", "base", "small", "medium"])
+def test_every_model_is_transcribed_in_batches_of_four(client, transcript, sample_video, model_size):
     model = transcript([[("Uno", 0.5, 1.0)]])
 
-    client.post("/analyze", json=analyze_request(sample_video, model_size="base"))
+    client.post("/analyze", json=analyze_request(sample_video, model_size=model_size))
     assert model.options["batch_size"] == 4
-
-    client.post("/analyze", json=analyze_request(sample_video, model_size="medium"))
-    assert "batch_size" not in model.options
 
 
 def test_analysis_reports_the_model_download(client, transcript, monkeypatch, sample_video):

@@ -75,10 +75,11 @@ _probes: dict[tuple, MediaInfo] = {}
 _probes_lock = threading.Lock()
 
 # Decoding four speech chunks at a time makes these models 1.5-2x faster with
-# the same accuracy and cuts. Medium was only 1.4x faster and shortened fewer
-# real pauses (34 of 48 against 42), so it decodes sequentially.
-# Measurements and how to reproduce them: benchmarks/asr/README.md.
-_BATCH_SIZES = {"tiny": 4, "base": 4, "small": 4}
+# the same accuracy and cuts (benchmarks/asr/README.md). Medium is 1.45x
+# faster (114 s against 166 s on the benchmark) for 4.0 GB of peak memory
+# instead of 2.8; it used to shorten fewer pauses, until pauses were also cut
+# on the audio (48 of 48 either way).
+_BATCH_SIZES = {"tiny": 4, "base": 4, "small": 4, "medium": 4}
 
 
 def _job() -> _Job:
