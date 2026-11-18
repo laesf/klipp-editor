@@ -7,8 +7,8 @@ import os
 import platform
 import queue
 import secrets
-import socket
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -1043,6 +1043,11 @@ if __name__ == "__main__":
     # one, and tells the host which: a port the host reserved and released
     # could be taken by another process before the server bound it.
     listener = socket.socket()
+    # As uvicorn did: a fixed port stays usable while the last run's
+    # connections are in TIME_WAIT. Not on Windows, where the option lets a
+    # second socket bind a port that is already in use.
+    if os.name != "nt":
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", int(os.environ.get("KLIPP_PORT", "0"))))
     print(f"KLIPP_PORT={listener.getsockname()[1]}", flush=True)
     uvicorn.Server(uvicorn.Config(app, access_log=False, log_level="warning")).run(sockets=[listener])
