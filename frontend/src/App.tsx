@@ -175,6 +175,9 @@ export default function App() {
             const base = `http://127.0.0.1:${connection.port}`;
             const response = await fetch(`${base}/health`, {
               headers: { Authorization: `Bearer ${connection.token}` },
+              // WebKit never times out a request the engine accepted but does
+              // not answer, which would hold this loop past the deadline.
+              signal: AbortSignal.timeout(Math.max(deadline - Date.now(), 1)),
             });
             if (response.ok) {
               setBackendConnection(connection);
