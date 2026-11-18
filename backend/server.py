@@ -22,11 +22,10 @@ from typing import Literal
 import av
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from faster_whisper import decode_audio
 import numpy as np
 from pydantic import BaseModel, Field
 
-from engine import SAMPLE_RATE, JobCancelled, SemanticVideoEngine, Transcript, loudness_envelope
+from engine import SAMPLE_RATE, JobCancelled, SemanticVideoEngine, Transcript, decode_audio, loudness_envelope
 from media import MediaInfo, probe
 import models
 from nle_export import export_premiere_xml, xmeml_rate
@@ -347,7 +346,7 @@ def _transcribe(path: Path, req: AnalyzeRequest) -> tuple[Transcript, float, np.
         if cached := _cached_transcript(key):
             return cached
         _set_job_state("Estrazione audio…", 0.05)
-        audio = decode_audio(str(path), sampling_rate=SAMPLE_RATE)
+        audio = decode_audio(str(path))
         _raise_if_cancelled()
         _set_indeterminate_state("Caricamento del modello vocale…")
         transcript = SemanticVideoEngine.transcribe(

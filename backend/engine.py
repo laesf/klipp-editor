@@ -7,7 +7,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+import av
 from faster_whisper import BatchedInferencePipeline, WhisperModel
+from faster_whisper.audio import _group_frames, _ignore_invalid_frames, _resample_frames
 import numpy as np
 
 SAMPLE_RATE = 16000
@@ -23,6 +25,26 @@ class Word:
     text: str
     start: float
     end: float
+
+
+def decode_audio(path: str) -> np.ndarray:
+    """The first audio stream as 16 kHz mono, sample for sample as faster_whisper.decode_audio.
+
+    That function keeps the recording three times over at its peak (16-bit
+    buffer, float copy, scaled copy): 1.27 GB for two hours instead of 0.82.
+    """
+    resampler = av.audio.resampler.AudioResampler(format="s16", layout="mono", rate=SAMPLE_RATE)
+    with av.open(path, mode="r", metadata_errors="ignore") as container:
+        frames = _resample_frames(_group_frames(_ignore_invalid_frames(container.decode(audio=0)), 500000), resampler)
+        chunks = [frame.to_ndarray().reshape(-1) for frame in frames]
+    del resampler
+    gc.collect()
+    audio = np.empty(sum(len(chunk) for chunk in chunks), np.float32)
+    position = 0
+    for chunk in chunks:
+        np.multiply(chunk, np.float32(1 / 32768), out=audio[position : position + len(chunk)])
+        position += len(chunk)
+    return audio
 
 
 def loudness_envelope(audio: np.ndarray) -> np.ndarray:
@@ -59,6 +81,12 @@ class SemanticVideoEngine:
     SPEECH_BELOW_PEAK = 10 ** (-20 / 20)
     MIN_SPEECH_LEVEL = 10 ** (-60 / 20)
 
+    _DECODE_OPTIONS = {"beam_size": 5, "word_timestamps": True, "vad_filter": True, "condition_on_previous_text": False}
+    # faster-whisper's own threshold for a decoding that repeats itself.
+    LOOP_COMPRESSION_RATIO = 2.4
+    TRANSCRIBE_WINDOW = 600.0
+    WINDOW_SPLIT_SEARCH = 30.0
+
     _loaded_model = None
     _loaded_model_dir: str | None = None
 
@@ -79,6 +107,25 @@ class SemanticVideoEngine:
         # GPU on NVIDIA machines and then fail to load cuBLAS/cuDNN.
         cls._loaded_model = WhisperModel(model_dir, device="cpu", compute_type="auto")
         cls._loaded_model_dir = model_dir
+
+    @classmethod
+    def _windows(cls, audio: np.ndarray) -> list[tuple[int, int]]:
+        """Split long audio at its quietest moment near every TRANSCRIBE_WINDOW.
+
+        Whisper's VAD and the batched pipeline hold several copies of all the
+        audio they get at once: 3 GB for two hours with base. Windows split
+        in silence keep that to a few minutes of audio and cut no word.
+        """
+        window = int(cls.TRANSCRIBE_WINDOW * SAMPLE_RATE)
+        search = int(cls.WINDOW_SPLIT_SEARCH * SAMPLE_RATE)
+        frame = int(SAMPLE_RATE * LOUDNESS_FRAME)
+        bounds = [0]
+        while len(audio) - bounds[-1] > window + search:
+            low = bounds[-1] + window - search
+            quietest = int(np.argmin(loudness_envelope(audio[low : low + 2 * search])))
+            bounds.append(low + quietest * frame)
+        bounds.append(len(audio))
+        return list(zip(bounds, bounds[1:]))
 
     @staticmethod
     def _clean_filler(word_str: str) -> str:
@@ -102,30 +149,51 @@ class SemanticVideoEngine:
         """
         model = cls._get_or_load_model(model_dir, batched=batch_size is not None)
         options = {"batch_size": batch_size} if batch_size is not None else {}
-        raw_segments, _ = model.transcribe(
-            audio,
-            beam_size=5,
-            word_timestamps=True,
-            vad_filter=True,
-            condition_on_previous_text=False,
-            language=language if language != "auto" else None,
-            **options,
-        )
-        # Transcription runs lazily while the generator is consumed, so each
-        # segment is a natural point to report progress and to cancel.
+        language_code = language if language != "auto" else None
         duration = len(audio) / SAMPLE_RATE
-        transcript = []
-        for raw_segment in raw_segments:
+
+        def check_cancel() -> None:
             if should_cancel is not None and should_cancel():
                 raise JobCancelled
-            if on_progress is not None and duration > 0:
-                on_progress(min(1.0, raw_segment.end / duration))
-            transcript.append(
-                [
-                    Word(word.word, max(0.0, float(word.start)), max(0.0, float(word.end)))
-                    for word in raw_segment.words or []
-                ]
-            )
+
+        def words_of(raw_segment, offset: float) -> list[Word]:
+            return [
+                Word(word.word, offset + max(0.0, float(word.start)), offset + max(0.0, float(word.end)))
+                for word in raw_segment.words or []
+            ]
+
+        transcript = []
+        for begin, end in cls._windows(audio):
+            window = audio[begin:end]
+            raw_segments, info = model.transcribe(window, language=language_code, **cls._DECODE_OPTIONS, **options)
+            # Every window is in the language detected in the first one.
+            language_code = info.language
+            offset = begin / SAMPLE_RATE
+            # Transcription runs lazily while the generator is consumed, so each
+            # segment is a natural point to report progress and to cancel.
+            found = []
+            for raw_segment in raw_segments:
+                check_cancel()
+                if on_progress is not None and duration > 0:
+                    on_progress(min(1.0, (offset + raw_segment.end) / duration))
+                found.append(raw_segment)
+            for index, raw_segment in enumerate(found):
+                if batch_size is None or raw_segment.compression_ratio <= cls.LOOP_COMPRESSION_RATIO:
+                    transcript.append(words_of(raw_segment, offset))
+                    continue
+                # The batched pipeline has no temperature fallback, so a chunk
+                # stuck repeating itself ("— — — ...") loses its words, and
+                # its speech would be cut as silence. It is decoded again on
+                # its own, from the previous segment to the next one.
+                low = found[index - 1].end if index else 0.0
+                high = found[index + 1].start if index + 1 < len(found) else len(window) / SAMPLE_RATE
+                sequential = cls._get_or_load_model(model_dir, batched=False)
+                redone, _ = sequential.transcribe(
+                    window[int(low * SAMPLE_RATE) : int(high * SAMPLE_RATE)], language=language_code, **cls._DECODE_OPTIONS
+                )
+                for redone_segment in redone:
+                    check_cancel()
+                    transcript.append(words_of(redone_segment, offset + low))
         gc.collect()
         return transcript
 

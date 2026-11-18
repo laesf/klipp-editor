@@ -275,6 +275,48 @@ def test_transcribe_passes_language_and_batch_size_to_whisper(transcript, silenc
     assert model.options["language"] is None
 
 
+def test_transcribes_long_audio_in_windows_split_in_silence(transcript):
+    audio = np.full(SAMPLE_RATE * 1200, 0.1, dtype=np.float32)
+    pause = SAMPLE_RATE * 612
+    audio[pause : pause + SAMPLE_RATE] = 0
+    model = transcript([[("Ciao", 0.5, 0.9)]])
+
+    result = SemanticVideoEngine.transcribe(audio, "model", language="auto")
+
+    assert model.calls == 2
+    assert result[0] == [Word(" Ciao", 0.5, 0.9)]
+    (word,) = result[1]
+    assert 612 <= word.start - 0.5 <= 613
+    # The second window keeps the language detected in the first.
+    assert model.options["language"] == "it"
+
+
+def test_decodes_again_a_batched_chunk_stuck_in_a_loop(monkeypatch, silence):
+    from conftest import FakeWhisperModel
+
+    batched_model = FakeWhisperModel([[("Poi", 1.0, 1.2), ("—", 1.2, 1.3)], [("Fine.", 8.0, 8.4)]])
+    original = batched_model.transcribe
+
+    def transcribe_with_a_loop(audio, **options):
+        segments, info = original(audio, **options)
+        segments = list(segments)
+        segments[0].compression_ratio = 4.0
+        return iter(segments), info
+
+    batched_model.transcribe = transcribe_with_a_loop
+    sequential = FakeWhisperModel([[("Poi", 0.5, 0.7), ("entrò", 0.8, 1.1)]])
+    monkeypatch.setattr(
+        SemanticVideoEngine, "_get_or_load_model", classmethod(lambda cls, model_dir, batched: batched_model if batched else sequential)
+    )
+
+    result = SemanticVideoEngine.transcribe(silence, "model", batch_size=4)
+
+    # The loop is decoded again from the start of the window up to the next segment.
+    assert result == [[Word(" Poi", 0.5, 0.7), Word(" entrò", 0.8, 1.1)], [Word(" Fine.", 8.0, 8.4)]]
+    assert sequential.options["language"] == "it"
+    assert "batch_size" not in sequential.options
+
+
 def test_transcribe_reports_progress_through_the_audio(transcript, silence):
     transcript([[("Uno", 1.0, 2.5)], [("Due", 4.0, 5.0)], [("Tre", 9.0, 10.0)]])
     progress = []
