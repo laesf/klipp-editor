@@ -171,12 +171,29 @@ def test_another_model_or_a_changed_file_is_transcribed_again(client, transcript
     assert model.calls == 3
 
 
-@pytest.mark.parametrize("model_size", ["tiny", "base", "small", "medium"])
-def test_every_model_is_transcribed_in_batches_of_four(client, transcript, sample_video, model_size):
+@pytest.mark.parametrize(
+    ("model_size", "memory_gb", "batch_size"),
+    [
+        ("tiny", 4, 4),
+        ("small", 8, 4),
+        ("medium", 16, 4),
+        ("medium", 15.7, 4),
+        ("medium", 12, None),
+        ("medium", 8, None),
+        # The machine did not say how much RAM it has.
+        ("medium", 0, None),
+    ],
+)
+def test_medium_is_batched_only_with_16_gb_of_ram(monkeypatch, client, transcript, sample_video, model_size, memory_gb, batch_size):
+    monkeypatch.setattr(server, "_physical_memory", lambda: int(memory_gb * 2**30))
     model = transcript([[("Uno", 0.5, 1.0)]])
 
     client.post("/analyze", json=analyze_request(sample_video, model_size=model_size))
-    assert model.options["batch_size"] == 4
+    assert model.options.get("batch_size") == batch_size
+
+
+def test_reads_the_ram_of_this_machine():
+    assert 2**30 < server._physical_memory() < 2**42
 
 
 def test_analysis_reports_the_model_download(client, transcript, monkeypatch, sample_video):

@@ -76,10 +76,35 @@ _probes_lock = threading.Lock()
 
 # Decoding four speech chunks at a time makes these models 1.5-2x faster with
 # the same accuracy and cuts (benchmarks/asr/README.md). Medium is 1.45x
-# faster (114 s against 166 s on the benchmark) for 4.0 GB of peak memory
-# instead of 2.8; it used to shorten fewer pauses, until pauses were also cut
-# on the audio (48 of 48 either way).
+# faster, but its peak memory rises from 2.8 to 4.0 GB, so it is batched only
+# on machines with 16 GB; a 16 GB PC reports a little less to Windows.
+_BATCHED_MEDIUM_MEMORY = 15 * 2**30
 _BATCH_SIZES = {"tiny": 4, "base": 4, "small": 4, "medium": 4}
+
+
+def _physical_memory() -> int:
+    """Bytes of RAM in the machine, or 0 when the system does not say."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class MemoryStatus(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + [
+                    (name, ctypes.c_ulonglong)
+                    for name in ("total", "avail", "total_page", "avail_page", "total_virtual", "avail_virtual", "avail_extended")
+                ]
+
+            status = MemoryStatus(dwLength=ctypes.sizeof(MemoryStatus))
+            return status.total if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else 0
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, ValueError, OSError):
+        return 0
+
+
+def _batch_size(model_size: str) -> int | None:
+    if model_size == "medium" and _physical_memory() < _BATCHED_MEDIUM_MEMORY:
+        return None
+    return _BATCH_SIZES.get(model_size)
 
 
 def _job() -> _Job:
@@ -356,7 +381,7 @@ def _transcribe(path: Path, req: AnalyzeRequest) -> tuple[Transcript, float, np.
             language=_language_code(req.language),
             should_cancel=cancel.is_set,
             on_progress=lambda fraction: _set_job_state("Trascrizione…", 0.1 + 0.85 * fraction),
-            batch_size=_BATCH_SIZES.get(req.model_size),
+            batch_size=_batch_size(req.model_size),
         )
         result = (transcript, len(audio) / SAMPLE_RATE, loudness_envelope(audio))
         with _transcripts_lock:
