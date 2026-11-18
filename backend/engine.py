@@ -183,21 +183,23 @@ class SemanticVideoEngine:
                     continue
                 # A chunk stuck repeating itself ("— — — ...") loses its words,
                 # and its speech would be cut as silence. It is decoded again
-                # on its own, from the previous segment to the next one, with
-                # repeated three-word sequences forbidden. Whisper's own
-                # fallback samples at higher temperatures instead: it loops
-                # as well at 0, and its sampling makes the cuts change from
-                # run to run.
+                # on its own, from the previous segment to the next one, at
+                # temperature 0 so the cuts stay the same from run to run
+                # (Whisper's fallback samples at random). Only if that loops
+                # too are repeated three-token sequences forbidden: that also
+                # garbles phrases said twice, so it is kept to these chunks.
                 low = found[index - 1].end if index else 0.0
                 high = found[index + 1].start if index + 1 < len(found) else len(window) / SAMPLE_RATE
                 sequential = cls._get_or_load_model(model_dir, batched=False)
-                redone, _ = sequential.transcribe(
-                    window[int(low * SAMPLE_RATE) : int(high * SAMPLE_RATE)],
-                    language=language_code,
-                    temperature=0.0,
-                    no_repeat_ngram_size=3,
-                    **cls._DECODE_OPTIONS,
-                )
+                span = window[int(low * SAMPLE_RATE) : int(high * SAMPLE_RATE)]
+                for extra in ({}, {"no_repeat_ngram_size": 3}):
+                    redone, _ = sequential.transcribe(
+                        span, language=language_code, temperature=0.0, **extra, **cls._DECODE_OPTIONS
+                    )
+                    redone = list(redone)
+                    check_cancel()
+                    if all(segment.compression_ratio <= cls.LOOP_COMPRESSION_RATIO for segment in redone):
+                        break
                 for redone_segment in redone:
                     check_cancel()
                     transcript.append(words_of(redone_segment, offset + low))
@@ -237,7 +239,7 @@ class SemanticVideoEngine:
 
         retained_words.sort(key=lambda word: (word.start, word.end))
         if remove_fillers:
-            repeated = cls._false_starts(retained_words)
+            repeated = cls._false_starts(retained_words, loudness)
             removed_fillers += [(word.start, word.end) for index, word in enumerate(retained_words) if index in repeated]
             retained_words = [word for index, word in enumerate(retained_words) if index not in repeated]
         removed_fillers.sort()
@@ -348,7 +350,7 @@ class SemanticVideoEngine:
         return result
 
     @classmethod
-    def _false_starts(cls, words: list[Word]) -> set[int]:
+    def _false_starts(cls, words: list[Word], loudness: np.ndarray | None = None) -> set[int]:
         """Indices of phrases the speaker said and then started again.
 
         A phrase of at least two words followed straight away by the same
@@ -360,8 +362,28 @@ class SemanticVideoEngine:
         rhetoric. Whisper's punctuation varies between models, so only its
         presence counts, not which mark it is. Single repeated words are left
         alone, since they are usually said on purpose.
+
+        The speaker also stops before starting again: unless the first take
+        ends on a cut-off word, the takes must be apart by CLAUSE_PAUSE, of
+        silence in the ``loudness`` when it is given (Whisper's timestamps
+        often run over the pause) or between the timestamps otherwise. A
+        phrase repeated on purpose ("uno due tre, uno due tre, via") flows on:
+        0.20 s of silence on synthetic speech against 0.41-0.79 s for restarts.
         """
         keys = [re.sub(r"\W", "", word.text.lower()) for word in words]
+        threshold = cls._speech_threshold(loudness) if loudness is not None and len(loudness) else None
+
+        def stops_before(again: int) -> bool:
+            last, following = words[again - 1], words[again]
+            if threshold is None:
+                return following.start - last.end >= cls.CLAUSE_PAUSE
+            # Whisper often starts the first word after a pause too early, so
+            # the pause is looked for up to the middle of the second word.
+            after = words[again + 1]
+            first = int((last.start + last.end) / 2 / LOUDNESS_FRAME)
+            quiet = loudness[first : int((after.start + after.end) / 2 / LOUDNESS_FRAME)] < threshold
+            edges = np.flatnonzero(np.diff(np.concatenate(([0], quiet.astype(np.int8), [0]))))
+            return len(edges) > 0 and (edges[1::2] - edges[::2]).max() * LOUDNESS_FRAME >= cls.CLAUSE_PAUSE
 
         def opens_clause(position: int) -> bool:
             if position == 0:
@@ -382,6 +404,7 @@ class SemanticVideoEngine:
                     and second[-1].startswith(first[-1])
                     and words[again].start - words[again - 1].end <= cls.MAX_FALSE_START_GAP
                     and opens_clause(index)
+                    and (second[-1] != first[-1] or stops_before(again))
                 ):
                     repeated.update(range(index, again))
                     index = again

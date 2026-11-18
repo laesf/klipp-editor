@@ -75,7 +75,15 @@ def test_keeps_fillers_when_removal_is_disabled():
 
 
 def words_of(sentence, start=1.0, step=0.3):
-    return [(text, start + index * step, start + index * step + 0.25) for index, text in enumerate(sentence.split())]
+    """Words 0.25 s long and 0.05 s apart; "|" is a 0.6 s pause."""
+    words, time = [], start
+    for text in sentence.split():
+        if text == "|":
+            time += 0.6
+            continue
+        words.append((text, time, time + 0.25))
+        time += step
+    return words
 
 
 def spoken(segments):
@@ -85,9 +93,10 @@ def spoken(segments):
 @pytest.mark.parametrize(
     ("sentence", "kept"),
     [
-        ("Ciao. Oggi vi parlo di Oggi vi parlo di come", "Ciao. Oggi vi parlo di come"),
+        ("Ciao. Oggi vi parlo di | Oggi vi parlo di come", "Ciao. Oggi vi parlo di come"),
+        # A cut-off word marks the restart even without a pause.
         ("Ciao. Oggi vi par, oggi vi parlo di come", "Ciao. oggi vi parlo di come"),
-        ("Ciao, oggi vi parlo di? Oggi vi parlo di come", "Ciao, Oggi vi parlo di come"),
+        ("Ciao, oggi vi parlo di? | Oggi vi parlo di come", "Ciao, Oggi vi parlo di come"),
     ],
 )
 def test_drops_the_first_take_of_a_restarted_phrase(sentence, kept):
@@ -106,16 +115,26 @@ def test_a_restart_after_a_pause_needs_no_punctuation():
     [
         "Il risultato è stato molto difficile. Molto difficile da ottenere.",
         "Lo diciamo molto molto chiaramente.",
+        "Contiamo: uno due tre, uno due tre, via.",
     ],
 )
 def test_keeps_repetitions_said_on_purpose(sentence):
     assert spoken(cut(words_of(sentence), remove_fillers=True)) == sentence
 
 
-def test_keeps_false_starts_when_removal_is_disabled():
-    sentence = "Ciao. Oggi vi parlo di Oggi vi parlo di come si monta."
+def test_the_pause_between_takes_is_measured_on_the_audio():
+    # Whisper's timestamps leave no gap; only the audio shows whether the speaker stopped.
+    speech = words_of("Ciao, oggi vi parlo di oggi vi parlo di come")
+    restart, flowing = envelope(10, [(1.0, 2.5), (3.1, 5.0)]), envelope(10, [(1.0, 2.5), (2.7, 5.0)])
 
-    assert spoken(cut(words_of(sentence), remove_fillers=False)) == sentence
+    assert spoken(cut(speech, remove_fillers=True, loudness=restart)) == "Ciao, oggi vi parlo di come"
+    assert spoken(cut(speech, remove_fillers=True, loudness=flowing)) == "Ciao, oggi vi parlo di oggi vi parlo di come"
+
+
+def test_keeps_false_starts_when_removal_is_disabled():
+    sentence = "Ciao. Oggi vi parlo di | Oggi vi parlo di come si monta."
+
+    assert spoken(cut(words_of(sentence), remove_fillers=False)) == sentence.replace("| ", "")
 
 
 def test_returns_no_segments_without_speech():
@@ -291,31 +310,40 @@ def test_transcribes_long_audio_in_windows_split_in_silence(transcript):
     assert model.options["language"] == "it"
 
 
-def test_decodes_again_a_batched_chunk_stuck_in_a_loop(monkeypatch, silence):
-    from conftest import FakeWhisperModel
+def looping(model, looping_calls):
+    """Make the first ``looping_calls`` transcriptions of a fake model come back as loops."""
+    original, calls = model.transcribe, []
 
-    batched_model = FakeWhisperModel([[("Poi", 1.0, 1.2), ("—", 1.2, 1.3)], [("Fine.", 8.0, 8.4)]])
-    original = batched_model.transcribe
-
-    def transcribe_with_a_loop(audio, **options):
+    def transcribe(audio, **options):
+        calls.append(options)
         segments, info = original(audio, **options)
         segments = list(segments)
-        segments[0].compression_ratio = 4.0
+        if len(calls) <= looping_calls:
+            segments[0].compression_ratio = 4.0
         return iter(segments), info
 
-    batched_model.transcribe = transcribe_with_a_loop
+    model.transcribe = transcribe
+    return calls
+
+
+@pytest.mark.parametrize(("sequential_loops", "forbids_repeats"), [(0, False), (1, True)])
+def test_decodes_again_a_batched_chunk_stuck_in_a_loop(monkeypatch, silence, sequential_loops, forbids_repeats):
+    from conftest import FakeWhisperModel
+
+    batched = FakeWhisperModel([[("Poi", 1.0, 1.2), ("—", 1.2, 1.3)], [("Fine.", 8.0, 8.4)]])
+    looping(batched, 1)
     sequential = FakeWhisperModel([[("Poi", 0.5, 0.7), ("entrò", 0.8, 1.1)]])
-    monkeypatch.setattr(
-        SemanticVideoEngine, "_get_or_load_model", classmethod(lambda cls, model_dir, batched: batched_model if batched else sequential)
-    )
+    calls = looping(sequential, sequential_loops)
+    models = {True: batched, False: sequential}
+    monkeypatch.setattr(SemanticVideoEngine, "_get_or_load_model", classmethod(lambda cls, model_dir, batched: models[batched]))
 
     result = SemanticVideoEngine.transcribe(silence, "model", batch_size=4)
 
     # The loop is decoded again from the start of the window up to the next segment.
     assert result == [[Word(" Poi", 0.5, 0.7), Word(" entrò", 0.8, 1.1)], [Word(" Fine.", 8.0, 8.4)]]
-    assert sequential.options["language"] == "it"
-    assert "batch_size" not in sequential.options
-    assert (sequential.options["temperature"], sequential.options["no_repeat_ngram_size"]) == (0.0, 3)
+    assert all(call["temperature"] == 0.0 and "batch_size" not in call for call in calls)
+    # Repeats are forbidden only when the plain decoding loops as well.
+    assert [call.get("no_repeat_ngram_size") for call in calls] == ([None, 3] if forbids_repeats else [None])
 
 
 def test_transcribe_reports_progress_through_the_audio(transcript, silence):
