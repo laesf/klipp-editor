@@ -159,6 +159,8 @@ fn spawn_backend(
         .map_err(|error| error.to_string())?
         .env("KLIPP_API_TOKEN", token)
         .env("KLIPP_MODEL_DIR", model_dir)
+        // A KLIPP_PORT inherited from the app's environment would pin the port.
+        .env("KLIPP_PORT", "0")
         // Lets the backend exit on its own if this process dies.
         .env("KLIPP_EXIT_ON_STDIN_EOF", "1")
         .spawn()

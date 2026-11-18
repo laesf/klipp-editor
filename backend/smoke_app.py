@@ -8,6 +8,7 @@ Run from the repository root with the path of the app's executable:
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -39,10 +40,13 @@ def wait_for(condition, seconds: float) -> bool:
     return False
 
 
-def answers_on_logged_port(log: str) -> bool:
+def answers_on_logged_port(log: str, inherited_port: int) -> bool:
     """The engine tells the host the port it bound; without the token it must answer 401 there."""
     found = re.search(r"^KLIPP_PORT=(\d+)$", log, re.MULTILINE)
     if not found:
+        return False
+    if int(found[1]) == inherited_port:
+        print(f"engine bound the KLIPP_PORT of the app's environment, {inherited_port}")
         return False
     try:
         urllib.request.urlopen(f"http://127.0.0.1:{found[1]}/health", timeout=5)
@@ -69,8 +73,12 @@ def main() -> int:
     if engine_running():
         print("An engine is already running; close Klipp first.", file=sys.stderr)
         return 1
+    # The engine must pick a free port even when the app inherits a fixed one.
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        inherited_port = probe.getsockname()[1]
     started = time.monotonic()
-    app = subprocess.Popen([sys.argv[1]])
+    app = subprocess.Popen([sys.argv[1]], env={**os.environ, "KLIPP_PORT": str(inherited_port)})
     try:
         if not wait_for(engine_running, 60):
             print("The engine did not start.", file=sys.stderr)
@@ -85,7 +93,7 @@ def main() -> int:
             or not log.startswith("Klipp ")
             or "failed to start" in log
             or "stopped with code" in log
-            or not answers_on_logged_port(log)
+            or not answers_on_logged_port(log, inherited_port)
         ):
             print("The engine did not stay up.", file=sys.stderr)
             return 1
