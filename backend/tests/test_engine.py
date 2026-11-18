@@ -315,6 +315,7 @@ def test_decodes_again_a_batched_chunk_stuck_in_a_loop(monkeypatch, silence):
     assert result == [[Word(" Poi", 0.5, 0.7), Word(" entrò", 0.8, 1.1)], [Word(" Fine.", 8.0, 8.4)]]
     assert sequential.options["language"] == "it"
     assert "batch_size" not in sequential.options
+    assert (sequential.options["temperature"], sequential.options["no_repeat_ngram_size"]) == (0.0, 3)
 
 
 def test_transcribe_reports_progress_through_the_audio(transcript, silence):

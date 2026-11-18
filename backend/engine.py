@@ -181,15 +181,22 @@ class SemanticVideoEngine:
                 if batch_size is None or raw_segment.compression_ratio <= cls.LOOP_COMPRESSION_RATIO:
                     transcript.append(words_of(raw_segment, offset))
                     continue
-                # The batched pipeline has no temperature fallback, so a chunk
-                # stuck repeating itself ("— — — ...") loses its words, and
-                # its speech would be cut as silence. It is decoded again on
-                # its own, from the previous segment to the next one.
+                # A chunk stuck repeating itself ("— — — ...") loses its words,
+                # and its speech would be cut as silence. It is decoded again
+                # on its own, from the previous segment to the next one, with
+                # repeated three-word sequences forbidden. Whisper's own
+                # fallback samples at higher temperatures instead: it loops
+                # as well at 0, and its sampling makes the cuts change from
+                # run to run.
                 low = found[index - 1].end if index else 0.0
                 high = found[index + 1].start if index + 1 < len(found) else len(window) / SAMPLE_RATE
                 sequential = cls._get_or_load_model(model_dir, batched=False)
                 redone, _ = sequential.transcribe(
-                    window[int(low * SAMPLE_RATE) : int(high * SAMPLE_RATE)], language=language_code, **cls._DECODE_OPTIONS
+                    window[int(low * SAMPLE_RATE) : int(high * SAMPLE_RATE)],
+                    language=language_code,
+                    temperature=0.0,
+                    no_repeat_ngram_size=3,
+                    **cls._DECODE_OPTIONS,
                 )
                 for redone_segment in redone:
                     check_cancel()
