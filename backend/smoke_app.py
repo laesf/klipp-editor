@@ -7,9 +7,12 @@ Run from the repository root with the path of the app's executable:
 
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 
 LOG = (
     Path(os.environ.get("LOCALAPPDATA", "")) / "com.klipp.app" / "logs" / "backend.log"
@@ -33,6 +36,21 @@ def wait_for(condition, seconds: float) -> bool:
         if condition():
             return True
         time.sleep(0.5)
+    return False
+
+
+def answers_on_logged_port(log: str) -> bool:
+    """The engine tells the host the port it bound; without the token it must answer 401 there."""
+    found = re.search(r"^KLIPP_PORT=(\d+)$", log, re.MULTILINE)
+    if not found:
+        return False
+    try:
+        urllib.request.urlopen(f"http://127.0.0.1:{found[1]}/health", timeout=5)
+    except urllib.error.HTTPError as error:
+        print(f"engine on port {found[1]}: HTTP {error.code}")
+        return error.code == 401
+    except OSError:
+        return False
     return False
 
 
@@ -62,7 +80,13 @@ def main() -> int:
         time.sleep(10)
         log = LOG.read_text(encoding="utf-8", errors="replace") if LOG.is_file() else ""
         print(log or "(no backend.log)")
-        if not engine_running() or not log.startswith("Klipp ") or "failed to start" in log or "stopped with code" in log:
+        if (
+            not engine_running()
+            or not log.startswith("Klipp ")
+            or "failed to start" in log
+            or "stopped with code" in log
+            or not answers_on_logged_port(log)
+        ):
             print("The engine did not stay up.", file=sys.stderr)
             return 1
     finally:

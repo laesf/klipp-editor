@@ -7,6 +7,7 @@ import os
 import platform
 import queue
 import secrets
+import socket
 import shutil
 import subprocess
 import sys
@@ -1038,5 +1039,10 @@ if __name__ == "__main__":
     multiprocessing.freeze_support()
     if os.environ.get("KLIPP_EXIT_ON_STDIN_EOF") == "1":
         threading.Thread(target=_exit_when_stdin_closes, daemon=True).start()
-    port = int(os.environ.get("KLIPP_PORT", "8000"))
-    uvicorn.run(app, host="127.0.0.1", port=port, access_log=False, log_level="warning")
+    # The server binds its own port, a free one unless KLIPP_PORT asks for
+    # one, and tells the host which: a port the host reserved and released
+    # could be taken by another process before the server bound it.
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", int(os.environ.get("KLIPP_PORT", "0"))))
+    print(f"KLIPP_PORT={listener.getsockname()[1]}", flush=True)
+    uvicorn.Server(uvicorn.Config(app, access_log=False, log_level="warning")).run(sockets=[listener])

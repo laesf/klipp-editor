@@ -31,7 +31,7 @@ py -3.11 -m venv .venv
 python -m pip install -r backend/requirements-dev.txt
 ```
 
-In development on macOS the Rust host runs the API with `.venv/bin/python`; on Windows it uses the `python` on `PATH`, so start the app from the activated environment.
+In development the Rust host runs the API with the Python of this environment: `.venv/bin/python` on macOS, `.venv\Scripts\python.exe` on Windows. The API binds a free loopback port itself and prints it as `KLIPP_PORT=<port>` for the host; set `KLIPP_PORT` to choose the port when running `backend/server.py` or the sidecar on its own.
 
 The app ships an LGPL build of FFmpeg instead of the GPL builds that come with PyAV and imageio-ffmpeg on PyPI. Build it once per environment: it compiles FFmpeg 8.1.3 on macOS (NASM is needed on Intel Macs) or downloads a pinned LGPL build on Windows, then compiles PyAV against it and installs it into the active environment:
 

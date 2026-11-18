@@ -1,6 +1,13 @@
 #[cfg(debug_assertions)]
 use std::path::PathBuf;
-use std::{fs::File, io::Write, net::TcpListener, sync::Mutex};
+use std::{
+    fs::File,
+    io::Write,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex,
+    },
+};
 
 use serde::Serialize;
 use tauri::{async_runtime::Receiver, AppHandle, Emitter, Manager, State};
@@ -15,6 +22,9 @@ struct BackendState {
     connection: Mutex<Option<BackendConnection>>,
     child: Mutex<Option<CommandChild>>,
     failure: Mutex<Option<String>>,
+    // Counts engine starts, so the events of an engine that was replaced
+    // cannot touch the one that took its place.
+    generation: AtomicU64,
 }
 
 #[derive(Clone, Serialize)]
@@ -23,8 +33,9 @@ struct BackendConnection {
     token: String,
 }
 
+/// The engine's port and token, or nothing while it is still starting.
 #[tauri::command]
-fn backend_connection(state: State<'_, BackendState>) -> Result<BackendConnection, String> {
+fn backend_connection(state: State<'_, BackendState>) -> Result<Option<BackendConnection>, String> {
     if let Some(failure) = state
         .failure
         .lock()
@@ -36,18 +47,16 @@ fn backend_connection(state: State<'_, BackendState>) -> Result<BackendConnectio
     state
         .connection
         .lock()
-        .ok()
-        .and_then(|connection| connection.clone())
-        .ok_or_else(|| "Il motore video non è disponibile.".into())
+        .map(|connection| connection.clone())
+        .map_err(|error| error.to_string())
 }
 
-/// Starts a new engine after the previous one stopped, so a crash costs the
-/// current job instead of the whole session.
+/// Replaces the engine, whether it stopped or never answered, so a crash or
+/// a hang costs the current job instead of the whole session.
 #[tauri::command]
 fn restart_backend(app: AppHandle, state: State<'_, BackendState>) -> Result<(), String> {
-    if state.failure.lock().map_err(|e| e.to_string())?.is_none() {
-        return Ok(());
-    }
+    // Retire the old engine first, so its exit is not reported as a failure.
+    state.generation.fetch_add(1, Ordering::SeqCst);
     if let Some(child) = state.child.lock().map_err(|e| e.to_string())?.take() {
         let _ = child.kill();
     }
@@ -78,7 +87,7 @@ fn allow_media_file(app: AppHandle, path: String) -> Result<(), String> {
 fn backend_command(app: &AppHandle) -> tauri::Result<Command> {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     #[cfg(target_os = "windows")]
-    let python = PathBuf::from("python");
+    let python = manifest_dir.join("../../.venv/Scripts/python.exe");
     #[cfg(not(target_os = "windows"))]
     let python = manifest_dir.join("../../.venv/bin/python");
     Ok(app
@@ -138,14 +147,9 @@ fn record_backend_failure(app: &AppHandle, message: &str) {
 fn spawn_backend(
     app: &AppHandle,
     token: &str,
-) -> Result<(u16, Receiver<CommandEvent>, CommandChild), String> {
-    // Reserve an ephemeral loopback port instead of assuming port 8000 is
-    // free. The server binds only to localhost and also requires a one-run
-    // secret supplied by this native process.
-    let port = TcpListener::bind(("127.0.0.1", 0))
-        .and_then(|listener| listener.local_addr())
-        .map_err(|error| format!("no free local port: {error}"))?
-        .port();
+) -> Result<(Receiver<CommandEvent>, CommandChild), String> {
+    // The server binds a free loopback port itself and prints it; it also
+    // requires a one-run secret supplied by this native process.
     let model_dir = app
         .path()
         .app_local_data_dir()
@@ -153,23 +157,27 @@ fn spawn_backend(
         .join("models");
     let (events, child) = backend_command(app)
         .map_err(|error| error.to_string())?
-        .env("KLIPP_PORT", port.to_string())
         .env("KLIPP_API_TOKEN", token)
         .env("KLIPP_MODEL_DIR", model_dir)
         // Lets the backend exit on its own if this process dies.
         .env("KLIPP_EXIT_ON_STDIN_EOF", "1")
         .spawn()
         .map_err(|error| error.to_string())?;
-    Ok((port, events, child))
+    Ok((events, child))
 }
 
 fn start_backend(app: &AppHandle) {
     let state = app.state::<BackendState>();
     let mut log = open_backend_log(app);
     let token = Uuid::new_v4().to_string();
+    let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    if let (Ok(mut connection), Ok(mut failure)) = (state.connection.lock(), state.failure.lock()) {
+        *connection = None;
+        *failure = None;
+    }
     // A missing or broken engine must not close the app without a word: the
     // window opens and says what happened.
-    let (port, mut events, child) = match spawn_backend(app, &token) {
+    let (mut events, child) = match spawn_backend(app, &token) {
         Ok(spawned) => spawned,
         Err(error) => {
             log_backend(&mut log, &format!("failed to start: {error}"));
@@ -182,18 +190,17 @@ fn start_backend(app: &AppHandle) {
             return;
         }
     };
-    if let (Ok(mut connection), Ok(mut running), Ok(mut failure)) = (
-        state.connection.lock(),
-        state.child.lock(),
-        state.failure.lock(),
-    ) {
-        *connection = Some(BackendConnection { port, token });
+    if let Ok(mut running) = state.child.lock() {
         *running = Some(child);
-        *failure = None;
     }
 
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
+        let current = || {
+            handle
+                .try_state::<BackendState>()
+                .is_some_and(|state| state.generation.load(Ordering::SeqCst) == generation)
+        };
         while let Some(event) = events.recv().await {
             let line = match event {
                 CommandEvent::Stdout(bytes) | CommandEvent::Stderr(bytes) => {
@@ -201,11 +208,26 @@ fn start_backend(app: &AppHandle) {
                 }
                 CommandEvent::Error(error) => format!("error: {error}"),
                 CommandEvent::Terminated(payload) => {
-                    record_backend_failure(&handle, "Il motore video si è arrestato.");
+                    if current() {
+                        record_backend_failure(&handle, "Il motore video si è arrestato.");
+                    }
                     format!("stopped with code {:?}", payload.code)
                 }
                 _ => continue,
             };
+            if let Some(port) = line
+                .strip_prefix("KLIPP_PORT=")
+                .and_then(|port| port.parse().ok())
+            {
+                if current() {
+                    if let Ok(mut connection) = handle.state::<BackendState>().connection.lock() {
+                        *connection = Some(BackendConnection {
+                            port,
+                            token: token.clone(),
+                        });
+                    }
+                }
+            }
             log_backend(&mut log, &line);
         }
     });

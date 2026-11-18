@@ -161,12 +161,18 @@ export default function App() {
     const connect = async () => {
       try {
         await unlisten;
-        const connection = await invoke<BackendConnection>("backend_connection");
-        const base = `http://127.0.0.1:${connection.port}`;
         const deadline = Date.now() + BACKEND_START_TIMEOUT_MS;
         let lastError: unknown;
         while (!stopped && Date.now() < deadline) {
+          // Null until the engine has bound its port and told the host; an
+          // error means it did not start, and is shown straight away.
+          const connection = await invoke<BackendConnection | null>("backend_connection");
+          if (!connection) {
+            await new Promise((resolve) => setTimeout(resolve, 250));
+            continue;
+          }
           try {
+            const base = `http://127.0.0.1:${connection.port}`;
             const response = await fetch(`${base}/health`, {
               headers: { Authorization: `Bearer ${connection.token}` },
             });
