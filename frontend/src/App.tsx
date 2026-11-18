@@ -627,7 +627,7 @@ export default function App() {
               </h2>
               <label className="flex items-center justify-between group cursor-pointer">
                 <span className="text-sm font-medium text-text-primary group-hover:text-accent transition-colors">
-                  Rimuovi parole riempitive
+                  Rimuovi riempitivi e false partenze
                 </span>
                 <div
                   className={`w-10 h-5 rounded-full transition-colors relative ${removeFillers ? "bg-accent" : "bg-bg-glass"}`}

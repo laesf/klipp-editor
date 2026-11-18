@@ -43,6 +43,10 @@ class SemanticVideoEngine:
     # fillers are compared after collapsing repeated letters.
     HARD_FILLERS = {"ehm", "em", "uhm", "um", "uh", "mh", "m", "hm"}
     SOFT_FILLERS = {"eh", "ah", "beh"}
+    # A take said again after a longer silence is more likely a new point.
+    MAX_FALSE_START_GAP = 10.0
+    MAX_FALSE_START_WORDS = 12
+    CLAUSE_PAUSE = 0.3
     # Word timestamps are often 50-100 ms off, which matters most for cuts
     # around fillers inside a sentence. Boundaries move to the quietest point
     # this close to where the timestamps put them.
@@ -157,6 +161,10 @@ class SemanticVideoEngine:
                     retained_words.append(word)
 
         retained_words.sort(key=lambda word: (word.start, word.end))
+        if remove_fillers:
+            repeated = cls._false_starts(retained_words)
+            removed_fillers += [(word.start, word.end) for index, word in enumerate(retained_words) if index in repeated]
+            retained_words = [word for index, word in enumerate(retained_words) if index not in repeated]
         removed_fillers.sort()
         filler_starts = [start for start, _ in removed_fillers]
         if not retained_words:
@@ -263,6 +271,49 @@ class SemanticVideoEngine:
             cls._fit_to_speech(result, loudness, pre_pad, post_pad, min_clip_duration)
             cls._snap_to_silence(result, loudness, duration, min_clip_duration)
         return result
+
+    @classmethod
+    def _false_starts(cls, words: list[Word]) -> set[int]:
+        """Indices of phrases the speaker said and then started again.
+
+        A phrase of at least two words followed straight away by the same
+        words is a false start: the first take is dropped and the last kept.
+        Its last word may be cut short ("vi par, vi parlo"). The first take
+        must open a sentence or clause, after punctuation or a pause, as a
+        restart does: a phrase picked up from the middle of the previous
+        sentence ("è stato molto difficile. Molto difficile da...") is
+        rhetoric. Whisper's punctuation varies between models, so only its
+        presence counts, not which mark it is. Single repeated words are left
+        alone, since they are usually said on purpose.
+        """
+        keys = [re.sub(r"\W", "", word.text.lower()) for word in words]
+
+        def opens_clause(position: int) -> bool:
+            if position == 0:
+                return True
+            previous = words[position - 1]
+            ends_with_mark = not previous.text.strip()[-1:].isalnum()
+            return ends_with_mark or words[position].start - previous.end >= cls.CLAUSE_PAUSE
+
+        repeated: set[int] = set()
+        index = 0
+        while index < len(words):
+            for length in range(min(cls.MAX_FALSE_START_WORDS, (len(words) - index) // 2), 1, -1):
+                again = index + length
+                first, second = keys[index:again], keys[again : again + length]
+                if (
+                    all(first)
+                    and first[:-1] == second[:-1]
+                    and second[-1].startswith(first[-1])
+                    and words[again].start - words[again - 1].end <= cls.MAX_FALSE_START_GAP
+                    and opens_clause(index)
+                ):
+                    repeated.update(range(index, again))
+                    index = again
+                    break
+            else:
+                index += 1
+        return repeated
 
     @classmethod
     def _speech_threshold(cls, loudness: np.ndarray) -> float:

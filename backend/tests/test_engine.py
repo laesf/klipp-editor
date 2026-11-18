@@ -74,6 +74,50 @@ def test_keeps_fillers_when_removal_is_disabled():
     assert [segment["text"] for segment in segments] == ["Allora ehm partiamo"]
 
 
+def words_of(sentence, start=1.0, step=0.3):
+    return [(text, start + index * step, start + index * step + 0.25) for index, text in enumerate(sentence.split())]
+
+
+def spoken(segments):
+    return " ".join(segment["text"] for segment in segments)
+
+
+@pytest.mark.parametrize(
+    ("sentence", "kept"),
+    [
+        ("Ciao. Oggi vi parlo di Oggi vi parlo di come", "Ciao. Oggi vi parlo di come"),
+        ("Ciao. Oggi vi par, oggi vi parlo di come", "Ciao. oggi vi parlo di come"),
+        ("Ciao, oggi vi parlo di? Oggi vi parlo di come", "Ciao, Oggi vi parlo di come"),
+    ],
+)
+def test_drops_the_first_take_of_a_restarted_phrase(sentence, kept):
+    assert spoken(cut(words_of(sentence), remove_fillers=True)) == kept
+
+
+def test_a_restart_after_a_pause_needs_no_punctuation():
+    speech = [("Allora", 1.0, 1.3), ("la", 1.8, 1.9), ("prima", 1.9, 2.2), ("la", 3.0, 3.1), ("prima", 3.1, 3.4), ("cosa", 3.4, 3.7)]
+
+    assert spoken(cut(speech, remove_fillers=True)) == "Allora la prima cosa"
+    assert cut(speech, remove_fillers=True)[-1]["start"] > 2.2
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Il risultato è stato molto difficile. Molto difficile da ottenere.",
+        "Lo diciamo molto molto chiaramente.",
+    ],
+)
+def test_keeps_repetitions_said_on_purpose(sentence):
+    assert spoken(cut(words_of(sentence), remove_fillers=True)) == sentence
+
+
+def test_keeps_false_starts_when_removal_is_disabled():
+    sentence = "Ciao. Oggi vi parlo di Oggi vi parlo di come si monta."
+
+    assert spoken(cut(words_of(sentence), remove_fillers=False)) == sentence
+
+
 def test_returns_no_segments_without_speech():
     assert cut(remove_fillers=True) == []
     assert cut([], remove_fillers=True) == []
