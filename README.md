@@ -2,6 +2,13 @@
 
 Klipp is a desktop video editor for Windows and macOS. Choose a Natural or Dynamic editing style, or customize the editing controls, then Klipp transcribes the speech locally and exports a Premiere Pro XML sequence or a finished MP4. You can optionally review the proposed cuts of a single video first, and create SRT subtitles. Several videos chosen together are processed one after another and saved into a folder, without replacing existing files. Its automatic edits are based on speech, pauses, and filler words; it does not yet select scenes or shots by visual content.
 
+### How the automatic edit works
+
+- **Pauses** are cut where the transcript has a gap longer than the style's limit, and also where the audio stays below the speech level that long inside the word timestamps: on spontaneous speech Whisper often stretches a word over the pause after it. The padding around each cut is measured on the audio.
+- **Filler words** ("ehm", "mm", and "eh", "ah", "beh" at the edge of a segment) are cut when Whisper writes them. On real speech it often does not: in a small pilot on formal Italian speeches it wrote none of 15 annotated hesitations, so most hesitations stay in the edit.
+- **False starts**: when a phrase of two or more words is said again straight away ("oggi vi parlo di… oggi vi parlo di come"), the first take is cut and the last kept. The first take must open a sentence or clause, so a phrase picked up from mid-sentence ("…molto difficile. Molto difficile da…") stays. This was checked with real Whisper on synthetic speech and found no false removals in about 28 minutes of read and formal speech; it has not been measured on creator recordings. It runs with "Rimuovi riempitivi e false partenze".
+- **Transcription** runs on the CPU. tiny, base and small decode four speech chunks at a time; medium does so only on machines with at least 16 GB of RAM, because it then peaks at about 4 GB instead of 2.8 GB. Recordings longer than ten minutes are transcribed in windows split at a quiet moment, which bounds memory (two hours with base peak at 2.7 GB). Measurements are in `benchmarks/asr/README.md`.
+
 Video and audio are processed on the user's computer. The selected Whisper model is downloaded from Hugging Face the first time it is needed, at a pinned revision, and checked against known SHA-256 digests before use. Models are stored in a `models` folder in the app data folder (`~/Library/Application Support/com.klipp.app` on macOS, `%LOCALAPPDATA%\com.klipp.app` on Windows), or in `KLIPP_MODEL_DIR` when the backend runs on its own. The first analysis with each model therefore needs an internet connection; an interrupted download resumes where it stopped, and installed models work offline.
 
 ## Development
