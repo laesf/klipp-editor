@@ -5,9 +5,9 @@
   --finestra: #FAF7F6; --laterale: #F3EEEC; --strumenti: #F7F3F1; --superficie: #FFFFFF;
   --incassato: #F3EEEC; --player: #0E0A0C; --hover: #EFE8E6; --selezione: #F6E4EA;
   --bordo: #E5DCD9; --bordo-sottile: #EDE7E4;
-  --testo: #1E1417; --testo-2: #6E5C62; --testo-3: #7D6D73; --su-accento: #FFFFFF;
+  --testo: #1E1417; --testo-2: #6E5C62; --testo-3: #73646A; --su-accento: #FFFFFF;
   --accento: #7E1F43; --accento-hover: #64183A; --accento-tenue: #F6E4EA; --accento-testo: #962C52; --focus: #CF6C8B;
-  --tenuto: #E09AAF; --tagliato: #E5DCD9;
+  --tenuto: #C06582; --tagliato: #E5DCD9;
   --ok: #2E7D4F; --ok-tenue: #E6F3EA; --avviso: #9A5B00; --avviso-tenue: #FBF0DC; --errore: #C2341F; --errore-tenue: #FCEAE6;
   --info: #6E5C62; --info-tenue: #F3EEEC;
   --ombra-scheda: 0 1px 3px rgba(31, 8, 18, .08);
@@ -18,8 +18,8 @@
     --finestra: #141012; --laterale: #1B1518; --strumenti: #181315; --superficie: #211A1D;
     --incassato: #0E0A0C; --player: #0B0809; --hover: #2A2226; --selezione: #3A1C29;
     --bordo: #33292D; --bordo-sottile: #282024;
-    --testo: #F6EEF1; --testo-2: #B8A7AD; --testo-3: #928188; --su-accento: #FFFFFF;
-    --accento: #B3446A; --accento-hover: #C4557B; --accento-tenue: #3A1C29; --accento-testo: #F0A3BC; --focus: #E09AAF;
+    --testo: #F6EEF1; --testo-2: #B8A7AD; --testo-3: #9A8990; --su-accento: #FFFFFF;
+    --accento: #B3446A; --accento-hover: #A63C61; --accento-tenue: #3A1C29; --accento-testo: #F0A3BC; --focus: #E09AAF;
     --tenuto: #B3446A; --tagliato: #33292D;
     --ok: #63C58F; --ok-tenue: #17301F; --avviso: #F2B54C; --avviso-tenue: #33260F; --errore: #FF7461; --errore-tenue: #3A1612;
     --info: #B8A7AD; --info-tenue: #2A2226;
@@ -214,7 +214,7 @@
 
   /* Player controls in fullscreen sit on black in either theme */
   .k-player-barra {
-    --testo: #F6EEF1; --testo-2: #B8A7AD; --testo-3: #928188; --superficie: #211A1D; --bordo: #33292D; --hover: #2A2226;
+    --testo: #F6EEF1; --testo-2: #B8A7AD; --testo-3: #9A8990; --superficie: #211A1D; --bordo: #33292D; --hover: #2A2226;
     --incassato: #2A2226; --accento-tenue: #3A1C29; --accento-testo: #F0A3BC;
     color: var(--testo); background: #0B0809;
   }

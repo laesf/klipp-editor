@@ -969,7 +969,7 @@ export default function App() {
                   {stepStates(job.mode, job.furthest, job.downloaded).map((step) => (
                     <li key={step.id} className="flex items-center gap-2.5 px-3.5 py-[7px]">
                       {step.state === "done" ? (
-                        <span className="k-pop flex h-[18px] w-[18px] items-center justify-center rounded-full bg-(--ok) text-white">
+                        <span className="k-pop flex h-[18px] w-[18px] items-center justify-center rounded-full bg-(--ok) text-(--finestra)">
                           <Icon name="spunta" size={11} stroke={3} />
                         </span>
                       ) : step.state === "running" ? (
