@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Icon, type IconName } from "./icons";
 
 export interface BatchSettings {
   analyze: Record<string, unknown>;
@@ -17,13 +18,21 @@ interface Item {
   message?: string;
 }
 
+export interface BatchSummary {
+  finished: number;
+  total: number;
+  active: boolean;
+}
+
 interface Props {
   connection: { port: number; token: string } | null;
   files: string[];
   folder: string;
   settings: BatchSettings;
+  chips: string[];
   engineError: string | null;
-  onRestartEngine: () => void;
+  restartButton: ReactNode;
+  onSummary: (summary: BatchSummary) => void;
   onClose: () => void;
 }
 
@@ -45,7 +54,7 @@ const outputPaths = (files: string[], folder: string, extension: string) => {
 
 const engineGone = (error: unknown) => error instanceof TypeError;
 
-export default function BatchQueue({ connection, files, folder, settings, engineError, onRestartEngine, onClose }: Props) {
+export default function BatchQueue({ connection, files, folder, settings, chips, engineError, restartButton, onSummary, onClose }: Props) {
   const [items, setItems] = useState<Item[]>(() => {
     const outputs = outputPaths(files, folder, settings.extension);
     return files.map((path, index) => ({ path, output: outputs[index], state: "queued", status: "In attesa…", progress: 0 }));
@@ -190,98 +199,86 @@ export default function BatchQueue({ connection, files, folder, settings, engine
   const failed = items.filter((item) => item.state === "error" || item.state === "cancelled").length;
   const finished = !items.some((item) => item.state === "running" || item.state === "queued");
 
+  useEffect(() => onSummary({ finished: done + failed, total: items.length, active: !finished }), [done, failed, finished]);
+
   return (
-    <div className="w-full max-w-3xl flex flex-col gap-4">
-      <div className="flex items-end justify-between">
-        <div>
-          <h2 className="text-2xl font-bold text-text-primary">
-            {finished ? "Lotto completato" : `Elaborazione di ${items.length} video`}
-          </h2>
-          <p className="mt-1 text-sm text-text-secondary">
-            {done} completati{failed > 0 ? `, ${failed} non riusciti o annullati` : ""} · salvati in {folder}
-          </p>
-        </div>
-        {!finished && (
-          <button
-            type="button"
-            onClick={cancelAll}
-            className="px-4 py-2 rounded-xl border border-border-glass text-sm font-bold text-text-secondary hover:text-text-primary hover:bg-bg-glass cursor-pointer"
-          >
-            Annulla tutto
-          </button>
-        )}
-      </div>
-
-      {engineError && (
-        <div role="alert" className="flex items-center justify-between gap-4 rounded-lg border border-danger bg-danger/10 px-4 py-3 text-sm text-danger">
-          <span>{engineError}</span>
-          <button
-            type="button"
-            onClick={onRestartEngine}
-            className="shrink-0 rounded-lg border border-danger px-3 py-1.5 font-bold hover:bg-danger/20 cursor-pointer"
-          >
-            Riavvia il motore
-          </button>
-        </div>
-      )}
-
-      <ul className="max-h-[60vh] overflow-y-auto space-y-2" aria-label="Video in elaborazione">
-        {items.map((item, index) => (
-          <li key={item.path + index} className="rounded-xl border border-border-glass bg-bg-glass/30 p-4">
-            <div className="flex items-center justify-between gap-4">
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-text-primary">{fileName(item.path)}</p>
-                <p className={`mt-0.5 truncate text-xs ${item.state === "error" ? "text-danger" : "text-text-secondary"}`}>
-                  {item.message ??
-                    (item.state === "done" ? fileName(item.output) : item.state === "cancelled" ? "Nessun file creato" : item.status)}
-                </p>
-              </div>
-              {item.state === "running" || item.state === "queued" ? (
-                <button
-                  type="button"
-                  onClick={() => cancel(index)}
-                  disabled={cancelled.current[index]}
-                  aria-label={`Annulla ${fileName(item.path)}`}
-                  className="shrink-0 px-3 py-1.5 rounded-lg border border-border-glass text-xs font-bold text-text-secondary hover:text-text-primary disabled:opacity-50 cursor-pointer"
-                >
-                  Annulla
-                </button>
-              ) : (
-                <span className={`shrink-0 text-xs font-bold ${item.state === "done" ? "text-accent" : "text-text-tertiary"}`}>
-                  {item.status}
-                </span>
-              )}
+    <div className="k-entra flex min-h-0 flex-1 justify-center overflow-auto px-12 py-8">
+      <div className="flex w-full max-w-[880px] flex-col gap-3.5">
+        <div className="flex items-end gap-3">
+          <div className="min-w-0 flex-1">
+            <h1 className="t-titolo-1 m-0">{finished ? "Lotto completato" : `Elaborazione di ${items.length} video`}</h1>
+            <div className="t-didascalia k-num mt-1 truncate">
+              {done} {done === 1 ? "completato" : "completati"}
+              {failed > 0 ? `, ${failed} ${failed === 1 ? "non riuscito o annullato" : "non riusciti o annullati"}` : ""} · salvati in {folder}
             </div>
-            {item.state === "running" && (
-              <div className="mt-3 h-1.5 w-full rounded-full bg-bg-glass overflow-hidden">
-                <div className="h-full bg-accent transition-all duration-500" style={{ width: `${item.progress * 100}%` }} />
-              </div>
-            )}
-          </li>
-        ))}
-      </ul>
-
-      {finished && (
-        <div className="flex gap-3">
-          {failed > 0 && (
-            <button
-              type="button"
-              onClick={retry}
-              disabled={!connection}
-              className="px-5 py-3 rounded-xl border border-border-glass text-sm font-bold text-text-primary hover:bg-bg-glass disabled:opacity-50 cursor-pointer"
-            >
-              Riprova quelli non riusciti
+          </div>
+          {!finished && (
+            <button type="button" className="k-btn k-btn-distruttivo" onClick={cancelAll}>Annulla tutto</button>
+          )}
+          {finished && failed > 0 && (
+            <button type="button" className="k-btn k-btn-secondario" onClick={retry} disabled={!connection}>
+              <Icon name="riavvia" size={14} />Riprova quelli non riusciti
             </button>
           )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex-1 py-3 rounded-xl bg-accent text-bg-base text-sm font-bold cursor-pointer"
-          >
-            Nuovo lavoro
-          </button>
+          {finished && <button type="button" className="k-btn k-btn-primario" onClick={onClose}>Nuovo lavoro</button>}
         </div>
-      )}
+
+        {engineError && (
+          <div role="alert" className="k-alert k-alert-errore">
+            <Icon name="alert" />
+            <div className="min-w-0 flex-1">
+              <div className="k-alert-t">{engineError}</div>
+              <div className="k-alert-m">I video in corso non sono stati salvati. Riavvia il motore e usa «Riprova quelli non riusciti».</div>
+            </div>
+            {restartButton}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="k-chip"><Icon name="locale" size={12} stroke={2} />Impostazioni fissate all’avvio</span>
+          {chips.map((chip) => <span key={chip} className="k-chip">{chip}</span>)}
+          <span className="t-nota ml-1">
+            Analisi in ordine di lista; l’esportazione di un video procede mentre si analizza il successivo. I file esistenti non vengono mai sovrascritti.
+          </span>
+        </div>
+
+        <ul className="k-scheda m-0 list-none p-0 shadow-(--ombra-scheda)" aria-label="Video in elaborazione">
+          {items.map((item, index) => {
+            const [icon, tone]: [IconName, string] = {
+              queued: ["attesa", "text-(--testo-3)"],
+              running: ["spinner", "text-(--accento-testo)"],
+              done: ["completato", "text-(--ok)"],
+              error: ["alert", "text-(--errore)"],
+              cancelled: ["annullato", "text-(--testo-3)"],
+            }[item.state] as [IconName, string];
+            return (
+              <li key={item.path + index} className="k-riga">
+                <span className={`flex h-5 w-5 flex-none items-center justify-center ${tone}`}>
+                  <Icon name={icon} stroke={item.state === "running" ? 2.2 : 1.8} className={item.state === "running" ? "k-spin" : item.state === "done" ? "k-pop" : ""} />
+                </span>
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <div className="t-corpo-enf truncate">{fileName(item.path)}</div>
+                  <div className={`t-didascalia k-num ${item.state === "error" ? "text-(--errore)" : ""}`}>
+                    {item.message ??
+                      (item.state === "done" ? fileName(item.output) : item.state === "cancelled" ? "Nessun file creato" : item.status)}
+                  </div>
+                  {item.state === "running" && (
+                    <div className="k-bar k-bar-sottile mt-0.5 max-w-[420px]"><span style={{ width: `${item.progress * 100}%` }} /></div>
+                  )}
+                </div>
+                {item.state === "running" || item.state === "queued" ? (
+                  <button type="button" className="k-btn k-btn-fantasma" onClick={() => cancel(index)} disabled={cancelled.current[index]}
+                    aria-label={`Annulla ${fileName(item.path)}`}>
+                    {cancelled.current[index] ? "Annullamento…" : "Annulla"}
+                  </button>
+                ) : (
+                  <span className={`k-stato ${tone}`}>{item.status}</span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </div>
     </div>
   );
 }

@@ -83,6 +83,29 @@ fn allow_media_file(app: AppHandle, path: String) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+/// Shows an exported file in Finder or Explorer, selected.
+#[tauri::command]
+fn reveal_file(path: String) -> Result<(), String> {
+    let path = std::path::PathBuf::from(path);
+    if !path.is_file() {
+        return Err("Il file non esiste più.".into());
+    }
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(target_os = "macos")]
+    command.arg("-R").arg(&path);
+    #[cfg(target_os = "windows")]
+    let mut command = std::process::Command::new("explorer");
+    // Explorer wants the flag and the path as a single argument.
+    #[cfg(target_os = "windows")]
+    command.arg(format!("/select,{}", path.display()));
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let mut command = std::process::Command::new("xdg-open");
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    command.arg(path.parent().unwrap_or(&path));
+    command.spawn().map(drop).map_err(|error| error.to_string())
+}
+
 #[cfg(debug_assertions)]
 fn backend_command(app: &AppHandle) -> tauri::Result<Command> {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -248,7 +271,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             backend_connection,
             allow_media_file,
-            restart_backend
+            restart_backend,
+            reveal_file
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Klipp")

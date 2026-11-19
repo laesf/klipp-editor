@@ -6,7 +6,8 @@ What is shipped is read from the build itself, not from a list kept by hand:
   what they require, without imageio-ffmpeg, which only renders in
   development), and CPython;
 - the Rust crates linked into the desktop host for the platform being built;
-- the npm packages bundled into the interface;
+- the npm packages bundled into the interface, and code copied into it
+  (the Lucide icon paths);
 - the LGPL FFmpeg from build_ffmpeg.py, whose license and source differ
   between macOS (LGPL 2.1) and Windows (LGPL 3).
 
@@ -124,6 +125,13 @@ def npm_packages() -> list[dict]:
     return sorted(found.values(), key=lambda package: package["name"])
 
 
+def vendored_code() -> list[dict]:
+    """Code copied into the interface rather than installed as a package."""
+    license_path = ROOT / "frontend" / "src" / "icons.LICENSE.txt"
+    return [{"name": "Lucide icons", "version": "(icon paths in frontend/src/icons.tsx)", "license": "ISC AND MIT",
+             "texts": [(license_path.name, license_path.read_text(encoding="utf-8"))]}]
+
+
 def section(title: str, components: list[dict]) -> str:
     lines = [f"{'=' * 78}\n{title}\n{'=' * 78}\n"]
     for component in components:
@@ -216,7 +224,7 @@ def main() -> int:
         "Klipp includes the following third-party software. FFmpeg, under the LGPL, is described in FFMPEG.txt.\n",
         section("Python runtime and packages (video engine)", python),
         section("Rust crates (desktop application)", rust),
-        section("JavaScript packages (interface)", npm),
+        section("JavaScript packages (interface)", npm + vendored_code()),
         standard_texts(python + rust + npm),
     ])
     (OUTPUT / "THIRD-PARTY-NOTICES.txt").write_text(notices, encoding="utf-8")
