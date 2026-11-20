@@ -9,6 +9,8 @@ from typing import Any
 
 import av
 from faster_whisper import BatchedInferencePipeline, WhisperModel
+# Private helpers, so faster-whisper stays pinned: before an upgrade,
+# test_decodes_the_same_samples_as_faster_whisper must still pass.
 from faster_whisper.audio import _group_frames, _ignore_invalid_frames, _resample_frames
 import numpy as np
 

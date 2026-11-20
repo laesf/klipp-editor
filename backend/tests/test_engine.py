@@ -1,7 +1,11 @@
+import subprocess
+
+import faster_whisper
+import imageio_ffmpeg
 import numpy as np
 import pytest
 
-from engine import LOUDNESS_FRAME, SAMPLE_RATE, JobCancelled, SemanticVideoEngine, Word, loudness_envelope
+from engine import LOUDNESS_FRAME, SAMPLE_RATE, JobCancelled, SemanticVideoEngine, Word, decode_audio, loudness_envelope
 
 
 def transcript_of(*segments):
@@ -366,3 +370,22 @@ def test_transcribe_stops_when_cancelled(transcript, silence):
         SemanticVideoEngine.transcribe(silence, "model", should_cancel=lambda: len(consumed) >= 2)
 
     assert len(consumed) == 2
+
+
+def test_decodes_the_same_samples_as_faster_whisper(tmp_path):
+    # Stereo AAC at 44.1 kHz, long enough for several of the 500,000-sample
+    # groups faster-whisper resamples at a time. decode_audio builds on its
+    # private helpers, so an upgrade that changes them fails here.
+    path = tmp_path / "speech.m4a"
+    subprocess.run([
+        imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "lavfi",
+        "-i", "aevalsrc=0.3*sin(440*2*PI*t)|0.2*sin(587*2*PI*t)+0.05*(random(0)-0.5):s=44100:d=25",
+        "-c:a", "aac", str(path),
+    ], check=True)
+
+    ours = decode_audio(str(path))
+    theirs = faster_whisper.decode_audio(str(path))
+
+    assert ours.dtype == theirs.dtype == np.float32
+    assert len(ours) == pytest.approx(25 * SAMPLE_RATE, rel=0.01)
+    np.testing.assert_array_equal(ours, theirs)
