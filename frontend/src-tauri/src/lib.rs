@@ -103,7 +103,19 @@ fn reveal_file(path: String) -> Result<(), String> {
     let mut command = std::process::Command::new("xdg-open");
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     command.arg(path.parent().unwrap_or(&path));
-    command.spawn().map(drop).map_err(|error| error.to_string())
+    spawn_reaped(command)
+        .map(drop)
+        .map_err(|error| error.to_string())
+}
+
+/// Starts a short-lived helper and returns its process id. A child that is
+/// never waited for stays a zombie until Klipp quits, and waiting here would
+/// block the main thread, so a thread of its own collects it.
+fn spawn_reaped(mut command: std::process::Command) -> std::io::Result<u32> {
+    let mut child = command.spawn()?;
+    let pid = child.id();
+    std::thread::spawn(move || child.wait());
+    Ok(pid)
 }
 
 /// Rebuilds the macOS menu bar in the interface language; other systems have no menu bar.
@@ -402,4 +414,33 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::spawn_reaped;
+    use std::process::Command;
+    use std::thread::sleep;
+    use std::time::{Duration, Instant};
+
+    fn listed(pid: u32) -> bool {
+        let output = Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .expect("ps runs");
+        !String::from_utf8_lossy(&output.stdout).trim().is_empty()
+    }
+
+    #[test]
+    fn a_finished_helper_leaves_no_zombie_behind() {
+        let pid = spawn_reaped(Command::new("true")).expect("true starts");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while listed(pid) {
+            assert!(
+                Instant::now() < deadline,
+                "process {pid} is still listed, as a zombie"
+            );
+            sleep(Duration::from_millis(50));
+        }
+    }
 }
