@@ -8,7 +8,7 @@ import BatchQueue, { type BatchSettings, type BatchSummary } from "./BatchQueue"
 import Inspector, { styleLabel, type EditingStyle, type ExportFormat } from "./Inspector";
 import { Icon, PauseIcon, PlayIcon } from "./icons";
 import { advance, isExportPhase, stepStates, type JobMode } from "./steps";
-import logo from "../src-tauri/icons/64x64.png";
+import logo from "./logo.png";
 
 interface BackendConnection {
   port: number;
@@ -788,7 +788,7 @@ export default function App() {
       <header data-tauri-drag-region
         className={`grid h-[52px] flex-none grid-cols-[1fr_auto_1fr] items-center border-b border-(--bordo-sottile) bg-(--strumenti) pr-3 ${IS_MAC ? "pl-[86px]" : "pl-[18px]"}`}>
         <div data-tauri-drag-region className="flex min-w-0 items-center gap-2">
-          <img src={logo} alt="" className="h-[22px] w-[22px] rounded-[5px]" />
+          <img src={logo} alt="" className="h-[22px] w-[22px]" />
           <span data-tauri-drag-region className="t-intestazione">Klipp</span>
           {documentName && (
             <>
