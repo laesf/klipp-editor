@@ -1,10 +1,13 @@
 import errno
 import os
+import shutil
 import sys
+import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
 from fractions import Fraction
+from pathlib import Path
 from types import SimpleNamespace
 
 import av
@@ -264,15 +267,15 @@ def test_analysis_can_be_cancelled(client, transcript, sample_video):
 
 
 def test_an_export_clears_what_a_stopped_engine_left_behind(client, sample_video, tmp_path):
-    stale_render = tmp_path / ".klipp-render-old"
+    stale_render = tmp_path / ".klipp-render-0ld_0ld0"
     stale_render.mkdir()
     (stale_render / "chunk-0000.mov").write_bytes(b"0" * 100)
-    stale_output = tmp_path / ".klipp-montaggio-old.mp4"
+    stale_output = tmp_path / ".klipp-montaggio-0ld_0ld0.mp4"
     stale_output.write_bytes(b"0")
     before = server._STARTED - 60
     for path in (stale_render / "chunk-0000.mov", stale_render, stale_output):
         os.utime(path, (before, before))
-    running = tmp_path / ".klipp-render-running"
+    running = tmp_path / ".klipp-render-runn1ng_"
     running.mkdir()
     (running / "chunk-0000.mov").write_bytes(b"0")
     (tmp_path / ".klipp-notes").mkdir()
@@ -285,8 +288,76 @@ def test_an_export_clears_what_a_stopped_engine_left_behind(client, sample_video
 
     assert response.status_code == 200, response.text
     assert sorted(path.name for path in tmp_path.iterdir()) == [
-        ".hidden.mp4", ".klipp-notes", ".klipp-render-running", "montaggio.xml",
+        ".hidden.mp4", ".klipp-notes", ".klipp-render-runn1ng_", "montaggio.xml",
     ]
+
+
+def test_an_export_leaves_files_that_only_look_like_klipp_leftovers(client, sample_video, tmp_path):
+    before = server._STARTED - 60
+    # Named by tempfile, as export_video names them.
+    render = Path(tempfile.mkdtemp(prefix=".klipp-render-", dir=tmp_path))
+    (render / "chunk-0000.mov").write_bytes(b"0")
+    leftovers = [render / "chunk-0000.mov", render]
+    for suffix in (".mp4", ".srt", ".xml"):
+        fd, name = tempfile.mkstemp(prefix=".klipp-montaggio-", suffix=suffix, dir=tmp_path)
+        os.close(fd)
+        leftovers.append(Path(name))
+    for path in leftovers:
+        os.utime(path, (before, before))
+    users = {
+        ".klipp-notes": {"ideas.txt": b"del montatore"},
+        ".klipp-backup.mp4": b"del montatore",
+        ".klipp-render-mine": {"take.mov": b"del montatore"},
+        ".klipp-montaggio-ab12cd34.mov": b"del montatore",
+    }
+    for name, content in users.items():
+        path = tmp_path / name
+        if isinstance(content, dict):
+            path.mkdir()
+            for child, data in content.items():
+                (path / child).write_bytes(data)
+                os.utime(path / child, (before, before))
+        else:
+            path.write_bytes(content)
+        os.utime(path, (before, before))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "take.mov").write_bytes(b"del montatore")
+    os.utime(elsewhere / "take.mov", (before, before))
+    try:
+        (tmp_path / ".klipp-render-zz99yy88").symlink_to(elsewhere, target_is_directory=True)
+        users[".klipp-render-zz99yy88"] = None
+    except OSError:
+        pass  # Windows without the right to create symbolic links
+
+    response = client.post("/export", json=export_request(sample_video, tmp_path / "montaggio.xml", [(0.5, 1.5)]))
+
+    assert response.status_code == 200, response.text
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted([*users, "elsewhere", "montaggio.xml"])
+    assert (tmp_path / ".klipp-notes" / "ideas.txt").read_bytes() == b"del montatore"
+    assert (elsewhere / "take.mov").read_bytes() == b"del montatore"
+
+
+@pytest.mark.parametrize("route", ["spelling", "symlink", "hardlink"])
+def test_an_export_never_replaces_the_source_through_another_path(client, sample_video, tmp_path, route):
+    source = tmp_path / "Talk.MP4"
+    shutil.copyfile(sample_video, source)
+    original = source.read_bytes()
+    target = tmp_path / "talk.mp4"
+    if route == "spelling" and not target.exists():
+        pytest.skip("on a case-sensitive file system another spelling is another file")
+    if route != "spelling":
+        target = tmp_path / "link.mp4"
+        try:
+            target.symlink_to(source) if route == "symlink" else os.link(source, target)
+        except OSError as exc:
+            pytest.skip(f"cannot create the {route} here: {exc}")
+
+    response = client.post("/export", json=export_request(source, target, [(0.5, 1.5)], overwrite=True))
+
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"]["code"] == "export_overwrites_source"
+    assert source.read_bytes() == original
 
 
 @pytest.mark.parametrize("existing", ["montaggio.xml", "montaggio.srt"])

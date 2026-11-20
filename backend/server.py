@@ -4,6 +4,7 @@ import errno
 import functools
 import gc
 import os
+import re
 import platform
 import queue
 import secrets
@@ -237,11 +238,21 @@ def _input_video(path_value: str) -> Path:
 # a running export writes is newer.
 _STARTED = time.time()
 
+# The names tempfile gives what an export writes (8 characters from
+# [a-z0-9_]): the render folder, and each output beside its target.
+_TEMP_FOLDER = re.compile(r"\.klipp-render-[a-z0-9_]{8}")
+_TEMP_FILE = re.compile(r"\.klipp-.+-[a-z0-9_]{8}\.(?:mp4|srt|xml)")
+
 
 def _remove_stale_temp(folder: Path) -> None:
-    """Delete what an engine stopped mid-export left in the folder."""
+    """Delete what an engine stopped mid-export left in the folder, and nothing of the user's."""
     for path in folder.glob(".klipp-*"):
         try:
+            if path.is_symlink() or not (
+                (path.is_dir() and _TEMP_FOLDER.fullmatch(path.name))
+                or (path.is_file() and _TEMP_FILE.fullmatch(path.name))
+            ):
+                continue
             files = [path, *path.rglob("*")] if path.is_dir() else [path]
             if max(file.stat().st_mtime for file in files) < _STARTED:
                 shutil.rmtree(path) if path.is_dir() else path.unlink()
@@ -254,7 +265,9 @@ def _output_path(path_value: str, source: Path) -> Path:
     path = Path(path_value).expanduser().resolve()
     if path.suffix.lower() not in {".mp4", ".xml"}:
         raise _error(400, "export_extension")
-    if path == source:
+    # resolve() follows symbolic links; another spelling on a case-insensitive
+    # disk (macOS, Windows) or a hard link still names the source.
+    if path == source or (path.exists() and os.path.samefile(path, source)):
         raise _error(400, "export_overwrites_source")
     if not path.parent.is_dir():
         raise _error(400, "folder_missing")
