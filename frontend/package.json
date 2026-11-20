@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test": "node --test src/",
+    "test": "node --test \"src/*.test.ts\"",
     "icons": "node icons.mjs",
     "tauri": "tauri"
   },
