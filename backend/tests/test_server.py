@@ -38,8 +38,8 @@ def cancel_when(monkeypatch):
     def install(status):
         set_job_state = server._set_job_state
 
-        def set_state_and_cancel(current, progress=None):
-            set_job_state(current, progress)
+        def set_state_and_cancel(current, progress=None, **params):
+            set_job_state(current, progress, **params)
             if current == status:
                 server._job().cancel.set()
 
@@ -86,7 +86,9 @@ def assert_idle(client):
 
 
 def test_rejects_requests_without_the_session_token(client):
-    assert client.get("/health", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    refused = client.get("/health", headers={"Authorization": "Bearer wrong"})
+    assert refused.status_code == 401
+    assert refused.json() == {"detail": {"code": "unauthorized", "params": {}}}
     assert client.get("/health", headers={"Authorization": ""}).status_code == 401
     assert client.get("/health").json() == {"status": "ok"}
 
@@ -205,22 +207,22 @@ def test_analysis_reports_the_model_download(client, transcript, monkeypatch, sa
         on_progress(0.5)
         return models.model_dir(name)
 
-    def record(status, progress=None):
-        states.append((status, progress))
-        set_job_state(status, progress)
+    def record(status, progress=None, **params):
+        states.append((status, progress, params))
+        set_job_state(status, progress, **params)
 
     monkeypatch.setattr(models, "is_installed", lambda name: False)
     monkeypatch.setattr(models, "ensure_model", download)
     monkeypatch.setattr(server, "_set_job_state", record)
 
     assert client.post("/analyze", json=analyze_request(sample_video)).status_code == 200
-    assert ("Download del modello vocale: 0 di 148 MB…", 0.0) in states
-    assert ("Download del modello vocale: 74 di 148 MB…", 0.5) in states
+    assert ("downloading", 0.0, {"done_mb": 0, "total_mb": 148}) in states
+    assert ("downloading", 0.5, {"done_mb": 74, "total_mb": 148}) in states
 
 
 def test_analysis_explains_why_a_model_cannot_be_downloaded(client, monkeypatch, sample_video):
     def offline(name, **options):
-        raise models.ModelUnavailable("Serve una connessione a internet.")
+        raise models.ModelUnavailable("model_offline", model=name, size_mb=148)
 
     monkeypatch.setattr(models, "is_installed", lambda name: False)
     monkeypatch.setattr(models, "ensure_model", offline)
@@ -228,7 +230,7 @@ def test_analysis_explains_why_a_model_cannot_be_downloaded(client, monkeypatch,
     response = client.post("/analyze", json=analyze_request(sample_video))
 
     assert response.status_code == 503
-    assert response.json()["detail"] == "Serve una connessione a internet."
+    assert response.json()["detail"] == {"code": "model_offline", "params": {"model": "base", "size_mb": 148}}
     assert_idle(client)
 
 
@@ -238,6 +240,7 @@ def test_analysis_reports_videos_without_speech(client, transcript, sample_video
     response = client.post("/analyze", json=analyze_request(sample_video))
 
     assert response.status_code == 422
+    assert response.json()["detail"] == {"code": "no_speech", "params": {}}
 
 
 def test_cancel_is_a_no_op_when_idle(client):
@@ -253,7 +256,7 @@ def test_analysis_can_be_cancelled(client, transcript, sample_video):
     response = client.post("/analyze", json=analyze_request(sample_video))
 
     assert response.status_code == 409
-    assert response.json()["detail"] == "Elaborazione annullata."
+    assert response.json()["detail"] == {"code": "cancelled", "params": {}}
     assert_idle(client)
 
     transcript([[("Uno", 0.5, 1.0)]])
@@ -294,7 +297,7 @@ def test_a_batch_export_does_not_replace_existing_files(client, sample_video, tm
     response = client.post("/export", json=request)
 
     assert response.status_code == 409
-    assert existing in response.json()["detail"]
+    assert response.json()["detail"] == {"code": "output_exists", "params": {"name": existing}}
     assert (tmp_path / existing).read_text() == "del montatore"
     assert sorted(path.name for path in tmp_path.iterdir()) == [existing]
     assert client.post("/export", json={**request, "overwrite": True}).status_code == 200
@@ -417,7 +420,7 @@ def test_export_rejects_invalid_timelines(client, sample_video, tmp_path):
 
 
 def test_export_can_be_cancelled_without_leaving_files(client, cancel_when, sample_video, tmp_path):
-    cancel_when("Rendering video…")
+    cancel_when("rendering")
     output = tmp_path / "out.mp4"
 
     response = client.post("/export", json=export_request(sample_video, output, [(0.5, 2.0), (3.0, 5.0)]))
@@ -428,15 +431,15 @@ def test_export_can_be_cancelled_without_leaving_files(client, cancel_when, samp
 
 
 @pytest.mark.parametrize(
-    ("failure", "message"),
+    ("failure", "error"),
     [
-        (OSError(errno.ENOSPC, "No space left on device"), "Spazio su disco esaurito"),
-        (PermissionError(errno.EACCES, "Permission denied"), "non ha il permesso di scrivere"),
-        (server.RenderFailed("[aac @ 0x1] Too many bits per frame\nConversion failed!"), "Il rendering del video non è riuscito"),
-        (KeyError("source_in"), "errore imprevisto"),
+        (OSError(errno.ENOSPC, "No space left on device"), {"code": "disk_full", "params": {}}),
+        (PermissionError(errno.EACCES, "Permission denied"), {"code": "permission_denied", "params": {}}),
+        (server.RenderFailed("[aac @ 0x1] Too many bits per frame\nConversion failed!"), {"code": "render_failed", "params": {}}),
+        (KeyError("source_in"), {"code": "unexpected", "params": {"action": "export"}}),
     ],
 )
-def test_export_failures_are_explained_without_internal_details(client, monkeypatch, sample_video, tmp_path, failure, message):
+def test_export_failures_are_explained_without_internal_details(client, monkeypatch, sample_video, tmp_path, failure, error):
     def fail(*args, **kwargs):
         raise failure
 
@@ -445,9 +448,7 @@ def test_export_failures_are_explained_without_internal_details(client, monkeypa
     response = client.post("/export", json=export_request(sample_video, tmp_path / "out.mp4", [(0.5, 2.0)]))
 
     assert response.status_code == 500
-    detail = response.json()["detail"]
-    assert message in detail
-    assert "aac" not in detail and "source_in" not in detail and "Errno" not in detail
+    assert response.json()["detail"] == error
     assert list(tmp_path.iterdir()) == []
     assert_idle(client)
 
@@ -463,7 +464,7 @@ def test_export_to_a_read_only_folder_says_so(client, sample_video, tmp_path):
         folder.chmod(0o700)
 
     assert response.status_code == 500
-    assert "non ha il permesso di scrivere" in response.json()["detail"]
+    assert response.json()["detail"] == {"code": "permission_denied", "params": {}}
     assert list(folder.iterdir()) == []
 
 
@@ -477,7 +478,8 @@ def test_render_needing_more_disk_than_is_free_stops_before_starting(client, mon
     response = client.post("/export", json=export_request(sample_video, tmp_path / "out.mp4", [(0.5, 2.0)]))
 
     assert response.status_code == 507
-    assert "Spazio su disco insufficiente" in response.json()["detail"]
+    detail = response.json()["detail"]
+    assert detail["code"] == "disk_space" and detail["params"]["needed_bytes"] > 1000
     assert list(tmp_path.iterdir()) == []
 
 
@@ -553,7 +555,8 @@ def test_a_second_video_waits_its_turn_and_can_be_cancelled_alone(client, transc
     first, first_result = run_in_thread(lambda: client.post("/analyze", json=analyze_request(sample_video, job_id="first")))
     wait_until(lambda: server._transcription_lock.locked())
     second, second_result = run_in_thread(lambda: client.post("/analyze", json=analyze_request(sample_video, job_id="second")))
-    wait_until(lambda: client.get("/progress").json()["jobs"].get("second", {}).get("status") == "In coda…")
+    wait_until(lambda: client.get("/progress").json()["jobs"].get("second", {}).get("status") == "queued")
+    assert client.get("/progress").json()["jobs"]["second"]["params"] == {}
 
     assert client.post("/cancel", json={"job_id": "second"}).json() == {"cancelled": True}
     second.join(10)
@@ -612,7 +615,7 @@ def test_the_same_video_queued_twice_is_transcribed_once(client, transcript, sam
     first, first_result = run_in_thread(lambda: client.post("/analyze", json=analyze_request(sample_video, job_id="first")))
     wait_until(lambda: server._transcription_lock.locked())
     second, second_result = run_in_thread(lambda: client.post("/analyze", json=analyze_request(sample_video, job_id="second")))
-    wait_until(lambda: client.get("/progress").json()["jobs"].get("second", {}).get("status") == "In coda…")
+    wait_until(lambda: client.get("/progress").json()["jobs"].get("second", {}).get("status") == "queued")
     release.set()
     first.join(10)
     second.join(10)

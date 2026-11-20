@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { describe, errorText, LocalizedError, useI18n, type Messages, type Params, type Text } from "./i18n";
 import { Icon, type IconName } from "./icons";
 
 export interface BatchSettings {
@@ -13,9 +14,10 @@ interface Item {
   path: string;
   output: string;
   state: ItemState;
-  status: string;
+  // Worded at render time, so it follows a change of language.
+  status: Text;
   progress: number;
-  message?: string;
+  message?: Text;
 }
 
 export interface BatchSummary {
@@ -52,12 +54,13 @@ const outputPaths = (files: string[], folder: string, extension: string) => {
   });
 };
 
-const engineGone = (error: unknown) => error instanceof TypeError;
+const waiting = (t: Messages) => t.batch.waiting;
 
 export default function BatchQueue({ connection, files, folder, settings, chips, engineError, restartButton, onSummary, onClose }: Props) {
+  const { t } = useI18n();
   const [items, setItems] = useState<Item[]>(() => {
     const outputs = outputPaths(files, folder, settings.extension);
-    return files.map((path, index) => ({ path, output: outputs[index], state: "queued", status: "In attesa…", progress: 0 }));
+    return files.map((path, index) => ({ path, output: outputs[index], state: "queued", status: waiting, progress: 0 }));
   });
   // The id of the request each item is waiting on, so its progress and its
   // cancel button reach the right job.
@@ -82,7 +85,7 @@ export default function BatchQueue({ connection, files, folder, settings, chips,
       body: JSON.stringify(body),
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.detail || "Errore dal motore video.");
+    if (!response.ok) throw new LocalizedError(describe(data.detail, (t) => t.errors.engineFailed));
     return data;
   };
 
@@ -92,22 +95,22 @@ export default function BatchQueue({ connection, files, folder, settings, chips,
       jobs.current[index] = id;
       return id;
     };
-    update(index, { state: "running", status: "In coda…", progress: 0, message: undefined });
+    update(index, { state: "running", status: (t) => t.batch.queued, progress: 0, message: undefined });
     try {
       // A source Premiere cannot take fails now, not after its transcription.
       if (settings.extension === "xml") {
         const check = await post("/inspect", { video_path: item.path });
-        if (check.premiere_problem) throw new Error(check.premiere_problem);
+        if (check.premiere_problem) throw new LocalizedError(describe(check.premiere_problem, (t) => t.errors.engineFailed));
       }
       // Cancelling a video that waits for its turn ends it at once.
       const woken = new Promise((resolve) => (wake.current[index] = resolve));
       const request = Promise.race([analysisTurn.current, woken]).then(() => {
-        if (cancelled.current[index]) throw new Error("Elaborazione annullata.");
+        if (cancelled.current[index]) throw new LocalizedError((t) => t.codes.cancelled({}));
         return post("/analyze", { job_id: jobId("analyze"), video_path: item.path, ...settings.analyze });
       });
       analysisTurn.current = request.catch(() => {});
       const analysis = await request;
-      if (cancelled.current[index]) throw new Error("Elaborazione annullata.");
+      if (cancelled.current[index]) throw new LocalizedError((t) => t.codes.cancelled({}));
       await post("/export", {
         job_id: jobId("export"),
         video_path: item.path,
@@ -116,14 +119,14 @@ export default function BatchQueue({ connection, files, folder, settings, chips,
         overwrite: false,
         ...settings.export,
       });
-      update(index, { state: "done", status: "Completato", progress: 1 });
+      update(index, { state: "done", status: (t) => t.batch.completed, progress: 1 });
     } catch (error) {
-      if (cancelled.current[index]) update(index, { state: "cancelled", status: "Annullato" });
+      if (cancelled.current[index]) update(index, { state: "cancelled", status: (t) => t.batch.cancelled });
       else
         update(index, {
           state: "error",
-          status: "Non riuscito",
-          message: engineGone(error) ? "Il motore video si è arrestato durante l'elaborazione." : (error as Error).message,
+          status: (t) => t.batch.failed,
+          message: error instanceof TypeError ? (t) => t.batch.engineStopped : errorText(error),
         });
     } finally {
       jobs.current[index] = null;
@@ -155,7 +158,7 @@ export default function BatchQueue({ connection, files, folder, settings, chips,
           headers: { Authorization: `Bearer ${connection.token}` },
         });
         if (!response.ok) return;
-        const reported = (await response.json()).jobs as Record<string, { status: string; progress: number | null }>;
+        const reported = (await response.json()).jobs as Record<string, { status: string; params: Params; progress: number | null }>;
         setItems((current) =>
           current.map((item, index) => {
             const job = jobs.current[index] && reported[jobs.current[index]!];
@@ -163,7 +166,8 @@ export default function BatchQueue({ connection, files, folder, settings, chips,
             const analysing = jobs.current[index]!.startsWith("analyze");
             // Analysis is the first half of the bar, the export the second.
             const fraction = typeof job.progress === "number" ? job.progress : 0;
-            return { ...item, status: job.status, progress: analysing ? fraction / 2 : 0.5 + fraction / 2 };
+            const status = { code: job.status, params: job.params ?? {} };
+            return { ...item, status: describe(status, () => ""), progress: analysing ? fraction / 2 : 0.5 + fraction / 2 };
           }),
         );
       } catch {
@@ -175,8 +179,8 @@ export default function BatchQueue({ connection, files, folder, settings, chips,
 
   const cancel = (index: number) => {
     cancelled.current[index] = true;
-    if (!started.current[index]) return update(index, { state: "cancelled", status: "Annullato" });
-    update(index, { status: "Annullamento…" });
+    if (!started.current[index]) return update(index, { state: "cancelled", status: (t) => t.batch.cancelled });
+    update(index, { status: (t) => t.batch.cancelling });
     wake.current[index]?.();
     const job = jobs.current[index];
     if (job) void post("/cancel", { job_id: job }).catch(() => {});
@@ -189,7 +193,7 @@ export default function BatchQueue({ connection, files, folder, settings, chips,
       current.map((item, index) => {
         if (item.state !== "error" && item.state !== "cancelled") return item;
         cancelled.current[index] = false;
-        return { ...item, state: "queued", status: "In attesa…", progress: 0, message: undefined };
+        return { ...item, state: "queued", status: waiting, progress: 0, message: undefined };
       }),
     );
     setRun((value) => value + 1);
@@ -206,21 +210,18 @@ export default function BatchQueue({ connection, files, folder, settings, chips,
       <div className="flex w-full max-w-[880px] flex-col gap-3.5">
         <div className="flex items-end gap-3">
           <div className="min-w-0 flex-1">
-            <h1 className="t-titolo-1 m-0">{finished ? "Lotto completato" : `Elaborazione di ${items.length} video`}</h1>
-            <div className="t-didascalia k-num mt-1 truncate">
-              {done} {done === 1 ? "completato" : "completati"}
-              {failed > 0 ? `, ${failed} ${failed === 1 ? "non riuscito o annullato" : "non riusciti o annullati"}` : ""} · salvati in {folder}
-            </div>
+            <h1 className="t-titolo-1 m-0">{finished ? t.batch.doneTitle : t.batch.title(items.length)}</h1>
+            <div className="t-didascalia k-num mt-1 truncate">{t.batch.summary(done, failed, folder)}</div>
           </div>
           {!finished && (
-            <button type="button" className="k-btn k-btn-distruttivo" onClick={cancelAll}>Annulla tutto</button>
+            <button type="button" className="k-btn k-btn-distruttivo" onClick={cancelAll}>{t.batch.cancelAll}</button>
           )}
           {finished && failed > 0 && (
             <button type="button" className="k-btn k-btn-secondario" onClick={retry} disabled={!connection}>
-              <Icon name="riavvia" size={14} />Riprova quelli non riusciti
+              <Icon name="riavvia" size={14} />{t.batch.retry}
             </button>
           )}
-          {finished && <button type="button" className="k-btn k-btn-primario" onClick={onClose}>Nuovo lavoro</button>}
+          {finished && <button type="button" className="k-btn k-btn-primario" onClick={onClose}>{t.batch.newJob}</button>}
         </div>
 
         {engineError && (
@@ -228,21 +229,19 @@ export default function BatchQueue({ connection, files, folder, settings, chips,
             <Icon name="alert" />
             <div className="min-w-0 flex-1">
               <div className="k-alert-t">{engineError}</div>
-              <div className="k-alert-m">I video in corso non sono stati salvati. Riavvia il motore e usa «Riprova quelli non riusciti».</div>
+              <div className="k-alert-m">{t.batch.engineAlert}</div>
             </div>
             {restartButton}
           </div>
         )}
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="k-chip"><Icon name="locale" size={12} stroke={2} />Impostazioni fissate all’avvio</span>
+          <span className="k-chip"><Icon name="locale" size={12} stroke={2} />{t.batch.fixedSettings}</span>
           {chips.map((chip) => <span key={chip} className="k-chip">{chip}</span>)}
-          <span className="t-nota ml-1">
-            Analisi in ordine di lista; l’esportazione di un video procede mentre si analizza il successivo. I file esistenti non vengono mai sovrascritti.
-          </span>
+          <span className="t-nota ml-1">{t.batch.note}</span>
         </div>
 
-        <ul className="k-scheda m-0 list-none p-0 shadow-(--ombra-scheda)" aria-label="Video in elaborazione">
+        <ul className="k-scheda m-0 list-none p-0 shadow-(--ombra-scheda)" aria-label={t.batch.list}>
           {items.map((item, index) => {
             const [icon, tone]: [IconName, string] = {
               queued: ["attesa", "text-(--testo-3)"],
@@ -259,8 +258,8 @@ export default function BatchQueue({ connection, files, folder, settings, chips,
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <div className="t-corpo-enf truncate">{fileName(item.path)}</div>
                   <div className={`t-didascalia k-num ${item.state === "error" ? "text-(--errore)" : ""}`}>
-                    {item.message ??
-                      (item.state === "done" ? fileName(item.output) : item.state === "cancelled" ? "Nessun file creato" : item.status)}
+                    {item.message?.(t) ??
+                      (item.state === "done" ? fileName(item.output) : item.state === "cancelled" ? t.batch.noFile : item.status(t))}
                   </div>
                   {item.state === "running" && (
                     <div className="k-bar k-bar-sottile mt-0.5 max-w-[420px]"><span style={{ width: `${item.progress * 100}%` }} /></div>
@@ -268,11 +267,11 @@ export default function BatchQueue({ connection, files, folder, settings, chips,
                 </div>
                 {item.state === "running" || item.state === "queued" ? (
                   <button type="button" className="k-btn k-btn-fantasma" onClick={() => cancel(index)} disabled={cancelled.current[index]}
-                    aria-label={`Annulla ${fileName(item.path)}`}>
-                    {cancelled.current[index] ? "Annullamento…" : "Annulla"}
+                    aria-label={t.batch.cancelItem(fileName(item.path))}>
+                    {cancelled.current[index] ? t.batch.cancelling : t.batch.cancel}
                   </button>
                 ) : (
-                  <span className={`k-stato ${tone}`}>{item.status}</span>
+                  <span className={`k-stato ${tone}`}>{item.status(t)}</span>
                 )}
               </li>
             );

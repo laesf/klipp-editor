@@ -5,9 +5,10 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import BatchQueue, { type BatchSettings, type BatchSummary } from "./BatchQueue";
-import Inspector, { styleLabel, type EditingStyle, type ExportFormat } from "./Inspector";
+import Inspector, { type EditingStyle, type ExportFormat } from "./Inspector";
 import { Icon, PauseIcon, PlayIcon } from "./icons";
 import { advance, isExportPhase, stepStates, type JobMode } from "./steps";
+import { describe, errorText, I18n, initialLocale, LocalizedError, MESSAGES, storeLocale, type Locale, type Messages, type Params, type Text } from "./i18n";
 import logo from "./logo.png";
 
 interface BackendConnection {
@@ -15,9 +16,14 @@ interface BackendConnection {
   token: string;
 }
 
+interface Coded {
+  code: string;
+  params: Params;
+}
+
 interface MediaCheck {
-  premiere_problem: string | null;
-  warnings: string[];
+  premiere_problem: Coded | null;
+  warnings: Coded[];
 }
 
 interface Segment {
@@ -30,7 +36,7 @@ interface Segment {
 
 interface Job {
   mode: JobMode;
-  status: string;
+  status: Coded;
   // None while the engine reports no fraction, as when it loads the model.
   progress: number | null;
   furthest: number;
@@ -43,35 +49,14 @@ interface Result {
   kept: number;
 }
 
-const EXPORT_FORMATS: Record<ExportFormat, {
-  extension: string;
-  dialogTitle: string;
-  filterName: string;
-}> = {
-  premiere: {
-    extension: "xml",
-    dialogTitle: "Scegli dove salvare la sequenza per Premiere",
-    filterName: "Sequenza Premiere Pro (XML)",
-  },
-  mp4: {
-    extension: "mp4",
-    dialogTitle: "Scegli dove salvare il video montato",
-    filterName: "Video",
-  },
-};
+const EXPORT_EXTENSIONS: Record<ExportFormat, string> = { premiere: "xml", mp4: "mp4" };
 
 const VIDEO_EXTENSIONS = ["mp4", "mov", "mkv"];
 
-const OUTPUT_KINDS: [string, string][] = [
-  ["video", "Video MP4 montato"],
-  ["premiere_xml", "Sequenza per Premiere Pro, rimanda all’originale"],
-  ["srt", "Sottotitoli SRT sulla timeline montata"],
-];
+const OUTPUT_KINDS = ["video", "premiere_xml", "srt"] as const;
 
 const IS_MAC = navigator.userAgent.includes("Mac");
-const SHORTCUT = IS_MAC
-  ? { open: "⌘O", start: "⌘↩", export: "⌘E" }
-  : { open: "Ctrl+O", start: "Ctrl+Invio", export: "Ctrl+E" };
+const SHORTCUT = IS_MAC ? { open: "⌘O", export: "⌘E" } : { open: "Ctrl+O", export: "Ctrl+E" };
 
 const samePath = (first: string, second: string) =>
   first.replace(/\\/g, "/").toLocaleLowerCase() === second.replace(/\\/g, "/").toLocaleLowerCase();
@@ -94,15 +79,7 @@ const clock = (value: number) => {
 // the bundled Python runtime.
 const BACKEND_START_TIMEOUT_MS = 60_000;
 
-// By the Fetch standard, fetch rejects with a TypeError only on a network
-// error, as when the engine has stopped; HTTP errors arrive as responses.
-const jobErrorText = (err: unknown) =>
-  err instanceof TypeError
-    ? "Il motore video non risponde più. Riavvialo e riprova."
-    : (err as Error).message;
-
 const EDITING_STYLES: Record<Exclude<EditingStyle, "custom">, {
-  description: string;
   maxPause: number;
   prePad: number;
   postPad: number;
@@ -110,7 +87,6 @@ const EDITING_STYLES: Record<Exclude<EditingStyle, "custom">, {
   smartZoom: boolean;
 }> = {
   natural: {
-    description: "Mantiene più respiro tra le frasi e conserva un ritmo conversazionale.",
     maxPause: 0.9,
     prePad: 0.18,
     postPad: 0.38,
@@ -118,7 +94,6 @@ const EDITING_STYLES: Record<Exclude<EditingStyle, "custom">, {
     smartZoom: false,
   },
   dynamic: {
-    description: "Riduce pause e intercalari per un montaggio più serrato.",
     maxPause: 0.45,
     prePad: 0.1,
     postPad: 0.2,
@@ -145,6 +120,8 @@ function Spinner({ size = 16 }: { size?: number }) {
 }
 
 export default function App() {
+  const [locale, setLocale] = useState<Locale>(initialLocale);
+  const t = MESSAGES[locale];
   const [editingStyle, setEditingStyle] = useState<EditingStyle>("dynamic");
   const [removeFillers, setRemoveFillers] = useState(true);
   const [smartZoom, setSmartZoom] = useState(true);
@@ -163,13 +140,13 @@ export default function App() {
 
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [batchFiles, setBatchFiles] = useState<string[]>([]);
-  const [batch, setBatch] = useState<{ folder: string; settings: BatchSettings; chips: string[] } | null>(null);
+  const [batch, setBatch] = useState<{ folder: string; settings: BatchSettings; chips: (t: Messages) => string[] } | null>(null);
   const [batchSummary, setBatchSummary] = useState<BatchSummary | null>(null);
   const [appStep, setAppStep] = useState<"upload" | "processing" | "editor" | "batch" | "done">(
     "upload",
   );
   const [segments, setSegments] = useState<Segment[]>([]);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<Text | null>(null);
   const [result, setResult] = useState<Result | null>(null);
 
   const [currentTime, setCurrentTime] = useState<number>(0);
@@ -183,7 +160,7 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [job, setJob] = useState<Job | null>(null);
   const [backendConnection, setBackendConnection] = useState<BackendConnection | null>(null);
-  const [backendError, setBackendError] = useState<string | null>(null);
+  const [backendError, setBackendError] = useState<Text | null>(null);
   // Whether this session's engine ever answered: a failure after that is a
   // crash, before it a start that did not happen.
   const [engineAnswered, setEngineAnswered] = useState(false);
@@ -203,6 +180,18 @@ export default function App() {
   );
   const activeSegmentId = activeSegment ? activeSegment.id : null;
 
+  // The window, the menu bar and the next launch follow the interface language.
+  useEffect(() => {
+    document.documentElement.lang = locale;
+    document.title = t.documentTitle;
+    void invoke("set_menu_language", { language: locale }).catch(() => {});
+  }, [locale]);
+
+  const chooseLocale = (next: Locale) => {
+    storeLocale(next);
+    setLocale(next);
+  };
+
   // Keep the segment being played centred in the transcript.
   useEffect(() => {
     if (activeSegmentRef.current) {
@@ -220,7 +209,7 @@ export default function App() {
     const unlisten = listen<string>("backend-terminated", (event) => {
       stopped = true;
       setBackendConnection(null);
-      setBackendError(event.payload);
+      setBackendError(() => describe(event.payload, (t) => t.errors.engineDidNotStart));
     });
     const connect = async () => {
       try {
@@ -257,11 +246,11 @@ export default function App() {
         }
         if (!stopped) {
           console.error("engine start failed", lastError);
-          setBackendError("Il motore video non è riuscito ad avviarsi.");
+          setBackendError(() => (t: Messages) => t.errors.engineDidNotStart);
         }
       } catch (error) {
         if (!stopped) {
-          setBackendError(String(error));
+          setBackendError(() => describe(String(error), (t) => t.errors.engineDidNotStart));
         }
       }
     };
@@ -278,7 +267,7 @@ export default function App() {
       setBackendError(null);
       setEngineRun((run) => run + 1);
     } catch (error) {
-      setBackendError(String(error));
+      setBackendError(() => describe(String(error), (t) => t.errors.engineDidNotStart));
     }
   };
 
@@ -291,14 +280,14 @@ export default function App() {
           headers: { Authorization: `Bearer ${backendConnection.token}` },
         });
         // This screen runs one job at a time.
-        const [data] = Object.values((await res.json()).jobs ?? {}) as { progress: number | null; status: string }[];
+        const [data] = Object.values((await res.json()).jobs ?? {}) as { progress: number | null; status: string; params: Params }[];
         if (res.ok && data) {
           setJob((current) => current && {
             ...current,
-            status: data.status || current.status,
+            status: data.status ? { code: data.status, params: data.params ?? {} } : current.status,
             progress: data.progress,
             furthest: advance(current.furthest, data.status),
-            downloaded: current.downloaded || data.status.startsWith("Download"),
+            downloaded: current.downloaded || data.status === "downloading",
           });
         }
       } catch (e) {}
@@ -323,7 +312,7 @@ export default function App() {
         const data = await response.json();
         if (!current) return;
         if (response.ok) setMediaCheck(data as MediaCheck);
-        else setErrorMsg(data.detail || "Non riesco a leggere il video selezionato.");
+        else setErrorMsg(() => describe(data.detail, (t) => t.errors.cannotRead));
       })
       .catch(() => {
         // The analysis reports an unreachable engine on its own.
@@ -369,7 +358,7 @@ export default function App() {
       }
     } catch (err) {
       console.error(err);
-      setErrorMsg(typeof err === "string" ? err : (err as Error).message || "Non riesco ad aprire il video selezionato.");
+      setErrorMsg(() => describe(typeof err === "string" ? err : (err as Error).message, (t) => t.errors.cannotOpen));
     }
   };
 
@@ -377,12 +366,12 @@ export default function App() {
     try {
       const selected = await open({
         multiple: true,
-        title: "Seleziona uno o più video per Klipp",
-        filters: [{ name: "Video", extensions: VIDEO_EXTENSIONS }],
+        title: t.dialogs.openVideos,
+        filters: [{ name: t.dialogs.videoFilter, extensions: VIDEO_EXTENSIONS }],
       });
       await openPaths(selected ?? []);
     } catch (err) {
-      setErrorMsg((err as Error).message || "Non riesco ad aprire la finestra di selezione.");
+      setErrorMsg(() => describe((err as Error).message, (t) => t.errors.cannotOpenDialog));
     }
   };
 
@@ -397,7 +386,7 @@ export default function App() {
       setIsDragOver(false);
       const videos = payload.paths.filter((path) => VIDEO_EXTENSIONS.includes(extension(path)));
       if (videos.length > 0) void dropRef.current.openPaths(videos);
-      else setErrorMsg("Trascina file video MP4, MOV o MKV.");
+      else setErrorMsg(() => (t: Messages) => t.errors.dropVideos);
     });
     return () => { void unlisten.then((stop) => stop()); };
   }, []);
@@ -428,7 +417,7 @@ export default function App() {
     if (appStep !== "editor" && isFullscreen) void setFullscreen(false);
   }, [appStep]);
 
-  const startJob = (mode: JobMode, status: string) => {
+  const startJob = (mode: JobMode, status: Coded) => {
     cancelRequested.current = false;
     setIsCancelling(false);
     setJob({ mode, status, progress: 0, furthest: -1, downloaded: false });
@@ -450,15 +439,16 @@ export default function App() {
   };
 
   const chooseExportPath = async (source: string): Promise<string | null> => {
-    const format = EXPORT_FORMATS[exportFormat];
+    const extension = EXPORT_EXTENSIONS[exportFormat];
+    const premiere = exportFormat === "premiere";
     const sourceName = fileName(source).replace(/\.[^.]+$/, "") || "video";
     const exportPath = await save({
-      title: format.dialogTitle,
-      filters: [{ name: format.filterName, extensions: [format.extension] }],
-      defaultPath: `${sourceName}_klipp.${format.extension}`,
+      title: premiere ? t.dialogs.saveSequence : t.dialogs.saveVideo,
+      filters: [{ name: premiere ? t.dialogs.sequenceFilter : t.dialogs.videoFilter, extensions: [extension] }],
+      defaultPath: `${sourceName}_klipp.${extension}`,
     });
     if (exportPath && samePath(source, exportPath)) {
-      throw new Error("Scegli un percorso diverso dal video originale.");
+      throw new LocalizedError((t) => t.errors.sameAsSource);
     }
     return exportPath;
   };
@@ -470,28 +460,33 @@ export default function App() {
     apply_zoom: exportFormat === "mp4" && smartZoom,
   });
 
-  const formatLabel = exportFormat === "premiere" ? "Premiere Pro" : "Video MP4";
-  const languageLabel = language === "Auto-detect" ? "Lingua automatica" : language;
+  // Worded when shown, so the batch chips follow a change of language.
+  const settingsChips = (format: ExportFormat, style: EditingStyle, model: string, speech: string) => (t: Messages) => [
+    format === "premiere" ? t.inspector.premiere : t.inspector.mp4,
+    t.inspector.styleChip(t.inspector.styles[style]),
+    t.inspector.modelChip(model),
+    speech === "Auto-detect" ? t.inspector.autoLanguage : t.inspector.speechLanguages[speech],
+  ];
 
   // Several videos go straight to a folder: reviewing each one would make a
   // batch as slow as doing them one by one.
   const handleStartBatch = async () => {
     try {
-      const folder = await open({ directory: true, title: "Scegli la cartella in cui salvare i montaggi" });
+      const folder = await open({ directory: true, title: t.dialogs.chooseFolder });
       if (typeof folder !== "string") return;
       setBatch({
         folder,
         settings: {
           analyze: { language, model_size: modelSize, remove_fillers: removeFillers, max_pause: pauseSlider, pre_pad: prePad, post_pad: postPad },
           export: exportOptions(),
-          extension: EXPORT_FORMATS[exportFormat].extension,
+          extension: EXPORT_EXTENSIONS[exportFormat],
         },
-        chips: [formatLabel, `Stile ${styleLabel(editingStyle)}`, `Modello ${modelSize}`, languageLabel],
+        chips: settingsChips(exportFormat, editingStyle, modelSize, language),
       });
       setErrorMsg(null);
       setAppStep("batch");
     } catch (err) {
-      setErrorMsg((err as Error).message || "Non riesco ad aprire la finestra di selezione.");
+      setErrorMsg(() => describe((err as Error).message, (t) => t.errors.cannotOpenDialog));
     }
   };
 
@@ -517,8 +512,8 @@ export default function App() {
       }),
     });
     if (!response.ok) {
-      const errorData = await response.json();
-      throw new Error(errorData.detail || "Errore durante l'esportazione.");
+      const errorData = await response.json().catch(() => ({}));
+      throw new LocalizedError(describe(errorData.detail, (t) => t.errors.engineFailed));
     }
     const data = await response.json();
     const kept = chosen.reduce((total, seg) => (seg.selected ? total + seg.end - seg.start : total), 0);
@@ -536,11 +531,11 @@ export default function App() {
         exportPath = await chooseExportPath(selectedFile);
         if (!exportPath) return;
       } catch (err) {
-        setErrorMsg((err as Error).message || "Non riesco ad aprire la finestra di salvataggio.");
+        setErrorMsg(() => err instanceof LocalizedError ? err.text : describe((err as Error).message, (t) => t.errors.cannotOpenSaveDialog));
         return;
       }
     }
-    startJob(reviewCuts ? "analyze" : "full", "Preparazione video…");
+    startJob(reviewCuts ? "analyze" : "full", { code: "preparing", params: {} });
     setErrorMsg(null);
 
     try {
@@ -562,8 +557,8 @@ export default function App() {
       });
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || "Errore dal motore IA");
+        const errorData = await response.json().catch(() => ({}));
+        throw new LocalizedError(describe(errorData.detail, (t) => t.errors.engineFailed));
       }
 
       const data = await response.json();
@@ -574,11 +569,11 @@ export default function App() {
         return;
       }
 
-      if (!exportPath) throw new Error("Percorso di esportazione mancante.");
-      if (cancelRequested.current) throw new Error("Elaborazione annullata.");
+      if (!exportPath) throw new LocalizedError((t) => t.errors.noExportPath);
+      if (cancelRequested.current) throw new LocalizedError((t) => t.codes.cancelled({}));
       await exportSegments(exportPath, analyzedSegments);
     } catch (err) {
-      if (!cancelRequested.current) setErrorMsg(jobErrorText(err));
+      if (!cancelRequested.current) setErrorMsg(() => errorText(err));
       setAppStep(analyzedSegments ? "editor" : "upload");
     }
   };
@@ -590,10 +585,10 @@ export default function App() {
       if (!exportPath) return;
       videoRef.current?.pause();
       setErrorMsg(null);
-      startJob("export", "Preparazione esportazione…");
+      startJob("export", { code: "preparing_export", params: {} });
       await exportSegments(exportPath, segments);
     } catch (err) {
-      if (!cancelRequested.current) setErrorMsg(jobErrorText(err));
+      if (!cancelRequested.current) setErrorMsg(() => errorText(err));
       setAppStep("editor");
     }
   };
@@ -652,7 +647,7 @@ export default function App() {
     try {
       await invoke("reveal_file", { path });
     } catch (err) {
-      setErrorMsg(String(err));
+      setErrorMsg(() => describe(String(err), (t) => t.errors.cannotOpen));
     }
   };
 
@@ -702,77 +697,76 @@ export default function App() {
   const showStartFailure = engineNeverStarted && appStep === "upload";
   const engineStopped = engineFailed && !showStartFailure;
   const restartButton = (
-    <button type="button" className="k-btn k-btn-secondario" onClick={restartEngine}>Riavvia il motore</button>
+    <button type="button" className="k-btn k-btn-secondario" onClick={restartEngine}>{t.engine.restart}</button>
   );
   const stoppedAlert = (consequence: string) => engineStopped && (
-    <Alert title={backendError ?? undefined} action={restartButton}>{consequence}</Alert>
+    <Alert title={backendError?.(t)} action={restartButton}>{consequence}</Alert>
   );
 
   const multi = batchFiles.length > 1;
   const exportPhase = job && (job.mode === "export" || isExportPhase(job.furthest));
   const jobPercent = job && job.progress !== null ? Math.round(job.progress * 100) : null;
-  let pill = { kind: "pronto", label: "Motore pronto", pulse: false };
-  if (engineFailed) pill = { kind: "ko", label: engineNeverStarted ? "Motore non avviato" : "Motore arrestato", pulse: false };
-  else if (!backendConnection) pill = { kind: "avvio", label: "Avvio del motore…", pulse: true };
+  let pill = { kind: "pronto", label: t.header.engineReady, pulse: false };
+  if (engineFailed) pill = { kind: "ko", label: engineNeverStarted ? t.header.engineNotStarted : t.header.engineStopped, pulse: false };
+  else if (!backendConnection) pill = { kind: "avvio", label: t.header.engineStarting, pulse: true };
   else if (appStep === "processing" && job) {
-    const phase = exportPhase ? "Esportazione" : "Analisi";
+    const phase = exportPhase ? t.header.export : t.header.analysis;
     pill = { kind: "lavoro", label: jobPercent === null ? `${phase}…` : `${phase} · ${jobPercent}%`, pulse: true };
   } else if (appStep === "batch" && batchSummary?.active) {
-    pill = { kind: "lavoro", label: `Coda · ${batchSummary.finished} di ${batchSummary.total}`, pulse: true };
+    pill = { kind: "lavoro", label: t.header.queue(batchSummary.finished, batchSummary.total), pulse: true };
   }
 
-  const documentName = multi ? `${batchFiles.length} video` : selectedFile ? fileName(selectedFile) : null;
+  const documentName = multi ? t.header.videos(batchFiles.length) : selectedFile ? fileName(selectedFile) : null;
   const showInspector = (appStep === "upload" && !showStartFailure) || appStep === "processing";
   const startLabel = !backendConnection
-    ? "Avvio motore…"
+    ? t.start.startingEngine
     : multi
-      ? `Elabora ${batchFiles.length} video`
+      ? t.start.processVideos(batchFiles.length)
       : inspecting
-        ? "Controllo del video…"
+        ? t.start.checking
         : reviewCuts
-          ? "Analizza il video"
-          : exportFormat === "premiere" ? "Crea la sequenza per Premiere" : "Crea il video montato";
-  const output = exportFormat === "mp4" ? "Video MP4" : "Sequenza XML per Premiere Pro";
-  const summary = `${reviewCuts && !multi ? "Analisi, poi revisione dei tagli · " : ""}${output}${generateSrt ? " + sottotitoli SRT" : ""}`
-    + ` · Stile ${styleLabel(editingStyle)} · Modello ${modelSize}. `
-    + (multi
-      ? "Poi scegli la cartella in cui salvarli: i file esistenti non vengono mai sovrascritti."
-      : "Poi scegli dove salvare: l’originale non viene mai modificato.");
-  const exportLabel = exportFormat === "premiere" ? "Esporta per Premiere" : "Esporta video";
+          ? t.start.analyze
+          : exportFormat === "premiere" ? t.start.createSequence : t.start.createVideo;
+  const output = exportFormat === "mp4" ? t.start.outputMp4 : t.start.outputXml;
+  const summary = `${reviewCuts && !multi ? t.start.reviewFirst : ""}${output}${generateSrt ? t.start.withSrt : ""}`
+    + t.start.settings(t.inspector.styles[editingStyle], modelSize)
+    + (multi ? t.start.saveFolder : t.start.saveFile);
+  const exportLabel = exportFormat === "premiere" ? t.header.exportPremiere : t.header.exportVideo;
+  const premiereText = premiereProblem && describe(premiereProblem, (t) => t.errors.engineFailed)(t);
   const exportTitle = !hasSelectedSegments
-    ? "Seleziona almeno una frase"
-    : premiereProblem ? `${premiereProblem}` : !backendConnection ? "Il motore video non è attivo" : undefined;
+    ? t.header.selectOneSentence
+    : premiereText || (!backendConnection ? t.header.engineInactive : undefined);
 
-  const premiereAlert = premiereProblem && (
-    <Alert action={<button type="button" className="k-btn k-btn-secondario" onClick={() => setExportFormat("mp4")}>Passa a Video MP4</button>}>
-      {premiereProblem}
+  const premiereAlert = premiereText && (
+    <Alert action={<button type="button" className="k-btn k-btn-secondario" onClick={() => setExportFormat("mp4")}>{t.start.switchToMp4}</button>}>
+      {premiereText}
     </Alert>
   );
-  const errorAlert = errorMsg && !engineStopped && <Alert>{errorMsg}</Alert>;
+  const errorAlert = errorMsg && !engineStopped && <Alert>{errorMsg(t)}</Alert>;
 
   const playerControls = (
     <div className="flex items-center gap-3">
-      <button type="button" className="k-btn k-btn-secondario k-btn-icona" aria-label={playing ? "Pausa" : "Riproduci"} onClick={togglePlay}>
+      <button type="button" className="k-btn k-btn-secondario k-btn-icona" aria-label={playing ? t.editor.pause : t.editor.play} onClick={togglePlay}>
         {playing ? <PauseIcon /> : <PlayIcon />}
       </button>
       <span className="t-numeri">{clock(currentTime)} <span className="text-(--testo-3)">/ {clock(timelineDuration)}</span></span>
-      <span className="k-kbd k-kbd-neutro">spazio</span>
+      <span className="k-kbd k-kbd-neutro">{t.editor.space}</span>
       <div className="flex items-center gap-1.5">
-        <button type="button" className="k-tb" aria-label={muted ? "Riattiva l’audio" : "Disattiva l’audio"} aria-pressed={muted} onClick={() => setMuted(!muted)}>
+        <button type="button" className="k-tb" aria-label={muted ? t.editor.unmute : t.editor.mute} aria-pressed={muted} onClick={() => setMuted(!muted)}>
           <Icon name={muted || volume === 0 ? "muto" : "volume"} />
         </button>
-        <input type="range" className="k-range w-20" min={0} max={1} step={0.05} value={muted ? 0 : volume} aria-label="Volume"
+        <input type="range" className="k-range w-20" min={0} max={1} step={0.05} value={muted ? 0 : volume} aria-label={t.editor.volume}
           onChange={(event) => { setVolume(parseFloat(event.target.value)); setMuted(false); }} />
       </div>
       <div className="flex-1" />
-      <span className="t-didascalia k-num">{selectedCount} di {segments.length} frasi incluse</span>
+      <span className="t-didascalia k-num">{t.editor.included(selectedCount, segments.length)}</span>
       {videoDuration > 0 && (
         <span className="k-chip bg-(--accento-tenue) text-(--accento-testo)">
           <Icon name="taglio" size={12} stroke={2} />
-          <span>−{percentSaved.toFixed(0)}% · {timeSaved.toFixed(1).replace(".", ",")} s</span>
+          <span>−{t.number(percentSaved, 0)}% · {t.number(timeSaved, 1)} s</span>
         </span>
       )}
-      <button type="button" className="k-tb" aria-label={isFullscreen ? "Esci dallo schermo intero" : "Schermo intero"} onClick={() => setFullscreen(!isFullscreen)}>
+      <button type="button" className="k-tb" aria-label={isFullscreen ? t.editor.exitFullscreen : t.editor.fullscreen} onClick={() => setFullscreen(!isFullscreen)}>
         <Icon name={isFullscreen ? "esciSchermo" : "schermoIntero"} />
       </button>
     </div>
@@ -783,6 +777,7 @@ export default function App() {
   );
 
   return (
+    <I18n.Provider value={{ locale, t, setLocale: chooseLocale }}>
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-(--finestra)">
       {/* Toolbar, unified with the title bar on macOS */}
       <header data-tauri-drag-region
@@ -805,10 +800,10 @@ export default function App() {
           {appStep === "editor" && (
             <>
               <button type="button" className={`k-tb ${isTranscriptVisible ? "is-on" : ""}`} aria-pressed={isTranscriptVisible}
-                aria-label="Mostra o nascondi la trascrizione" onClick={() => setIsTranscriptVisible(!isTranscriptVisible)}>
+                aria-label={t.header.toggleTranscript} onClick={() => setIsTranscriptVisible(!isTranscriptVisible)}>
                 <Icon name="pannello" />
               </button>
-              <button type="button" className="k-btn k-btn-fantasma" onClick={cancelEditing}>Annulla</button>
+              <button type="button" className="k-btn k-btn-fantasma" onClick={cancelEditing}>{t.header.cancel}</button>
               <button type="button" className="k-btn k-btn-primario" disabled={!canExport} title={exportTitle} onClick={handleExport}>
                 {exportLabel}<span className="k-kbd">{SHORTCUT.export}</span>
               </button>
@@ -816,7 +811,7 @@ export default function App() {
           )}
           {showInspector && (
             <button type="button" className={`k-tb ${isInspectorVisible ? "is-on" : ""}`} aria-pressed={isInspectorVisible}
-              aria-label="Mostra o nascondi le impostazioni" onClick={() => setIsInspectorVisible(!isInspectorVisible)}>
+              aria-label={t.header.toggleSettings} onClick={() => setIsInspectorVisible(!isInspectorVisible)}>
               <Icon name="impostazioni" />
             </button>
           )}
@@ -832,14 +827,12 @@ export default function App() {
                 <span className="flex h-14 w-14 items-center justify-center rounded-full bg-(--errore-tenue) text-(--errore)">
                   <Icon name="motore" size={24} />
                 </span>
-                <h1 className="t-titolo-1 m-0 mt-1">Il motore video non si è avviato</h1>
-                <p className="m-0 text-(--testo-2)">
-                  Klipp analizza i video con un motore locale che questa volta non ha risposto. Riavvialo; se il problema resta, riavvia Klipp o reinstallalo.
-                </p>
+                <h1 className="t-titolo-1 m-0 mt-1">{t.engine.startFailedTitle}</h1>
+                <p className="m-0 text-(--testo-2)">{t.engine.startFailedText}</p>
                 <button type="button" className="k-btn k-btn-primario mt-2" onClick={restartEngine}>
-                  <Icon name="riavvia" size={14} />Riavvia il motore
+                  <Icon name="riavvia" size={14} />{t.engine.restart}
                 </button>
-                <p className="t-nota m-0 mt-2">I dettagli tecnici sono nel log di Klipp (backend.log).</p>
+                <p className="t-nota m-0 mt-2">{t.engine.logNote}</p>
               </div>
             </div>
           )}
@@ -848,21 +841,21 @@ export default function App() {
           {appStep === "upload" && !showStartFailure && !selectedFile && !multi && (
             <div className="k-entra flex flex-1 flex-col items-center justify-center gap-4 px-14 py-10">
               <div className="flex w-full max-w-[620px] flex-col gap-4">
-                {stoppedAlert("Riavvialo per continuare: le impostazioni restano come le hai lasciate.")}
+                {stoppedAlert(t.engine.stoppedOnStart)}
                 {errorAlert}
                 <button type="button" className={`k-drop ${isDragOver ? "is-over" : ""}`} disabled={!backendConnection} onClick={handleSelectFile}>
                   <span className="k-drop-cerchio">
                     {!backendConnection && !engineFailed ? <Spinner size={26} /> : <Icon name="importa" size={26} />}
                   </span>
-                  <span className="t-titolo-1 mt-1">{!backendConnection && !engineFailed ? "Avvio del motore…" : "Trascina qui i tuoi video"}</span>
+                  <span className="t-titolo-1 mt-1">{!backendConnection && !engineFailed ? t.start.starting : t.start.drop}</span>
                   <span className="text-(--testo-2)">
-                    {!backendConnection && !engineFailed ? "Il primo avvio può richiedere fino a un minuto." : "MP4, MOV o MKV · uno o più file alla volta"}
+                    {!backendConnection && !engineFailed ? t.start.firstStart : t.start.formats}
                   </span>
-                  <span className="k-btn k-btn-secondario mt-2">Scegli i video…<span className="k-kbd">{SHORTCUT.open}</span></span>
+                  <span className="k-btn k-btn-secondario mt-2">{t.start.choose}<span className="k-kbd">{SHORTCUT.open}</span></span>
                 </button>
                 <div className="t-didascalia flex items-center justify-center gap-1.5">
                   <Icon name="locale" size={14} />
-                  <span>Video e audio restano sul tuo computer. Internet serve solo per scaricare il modello vocale al primo uso.</span>
+                  <span>{t.start.privacy}</span>
                 </div>
               </div>
             </div>
@@ -901,17 +894,17 @@ export default function App() {
                           <span className="k-chip">{extension(selectedFile).toUpperCase()}</span>
                         </div>
                       </div>
-                      <button type="button" className="k-btn k-btn-fantasma" onClick={handleSelectFile}>Sostituisci…</button>
+                      <button type="button" className="k-btn k-btn-fantasma" onClick={handleSelectFile}>{t.start.replace}</button>
                     </div>
                   </>
                 ) : (
                   <>
                     <div className="flex items-end gap-2.5">
                       <div className="min-w-0 flex-1">
-                        <div className="t-titolo-1">{batchFiles.length} video selezionati</div>
-                        <div className="t-didascalia mt-1">Analisi in ordine di lista, con le stesse impostazioni per tutti.</div>
+                        <div className="t-titolo-1">{t.start.selected(batchFiles.length)}</div>
+                        <div className="t-didascalia mt-1">{t.start.batchNote}</div>
                       </div>
-                      <button type="button" className="k-btn k-btn-fantasma" onClick={handleSelectFile}>Sostituisci…</button>
+                      <button type="button" className="k-btn k-btn-fantasma" onClick={handleSelectFile}>{t.start.replace}</button>
                     </div>
                     <ul className="k-scheda m-0 max-h-[320px] list-none overflow-auto p-0">
                       {batchFiles.map((path, index) => (
@@ -927,13 +920,13 @@ export default function App() {
 
                 {premiereAlert}
                 {mediaCheck?.warnings.map((warning) => (
-                  <Alert key={warning} kind="avviso">{warning}</Alert>
+                  <Alert key={warning.code} kind="avviso">{describe(warning, () => warning.code)(t)}</Alert>
                 ))}
                 {errorAlert}
-                {stoppedAlert("Riavvialo per continuare: il video e le impostazioni restano come li hai lasciati.")}
+                {stoppedAlert(t.engine.stoppedWithVideo)}
 
                 <button type="button" className="k-btn k-btn-primario k-btn-grande mt-1 w-full" disabled={!canStart} onClick={handleStartIA}>
-                  {startLabel}<span className="k-kbd">{SHORTCUT.start}</span>
+                  {startLabel}<span className="k-kbd">{IS_MAC ? "⌘↩" : t.shortcuts.start}</span>
                 </button>
                 <p className="t-didascalia m-0 text-center">{summary}</p>
               </div>
@@ -950,18 +943,18 @@ export default function App() {
                   </div>
                   <div className="min-w-0">
                     <h1 className="t-titolo-1 m-0">
-                      {job.mode === "analyze" ? "Sto analizzando il video" : job.mode === "export" ? "Sto esportando il montaggio" : "Sto montando il video"}
+                      {job.mode === "analyze" ? t.processing.analyzing : job.mode === "export" ? t.processing.exporting : t.processing.editing}
                     </h1>
                     <div className="t-didascalia mt-0.5 truncate">{selectedFile && fileName(selectedFile)}</div>
                   </div>
                 </div>
                 <div className="flex flex-col gap-2">
                   <div className="k-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={jobPercent ?? undefined}
-                    aria-label="Avanzamento della fase in corso">
+                    aria-label={t.processing.progress}>
                     <span className={jobPercent === null ? "k-pulse" : ""} style={{ width: `${jobPercent ?? 100}%` }} />
                   </div>
                   <div className="flex justify-between gap-3">
-                    <span className="text-(--testo-2)" aria-live="polite">{isCancelling ? "Annullamento…" : job.status}</span>
+                    <span className="text-(--testo-2)" aria-live="polite">{isCancelling ? t.processing.cancelling : describe(job.status, () => "")(t)}</span>
                     <span className="t-numeri text-(--testo-2)">{jobPercent === null ? "" : `${jobPercent}%`}</span>
                   </div>
                 </div>
@@ -980,17 +973,17 @@ export default function App() {
                         </span>
                       )}
                       <span className={`flex-1 ${step.state === "waiting" ? "text-(--testo-3)" : ""} ${step.state === "running" ? "font-semibold" : ""}`}>
-                        {step.label}
+                        {t.steps[step.id]}
                       </span>
                       <span className="t-nota">
-                        {step.id === "download" ? "solo al primo uso" : step.id === "export" ? (exportFormat === "mp4" ? "Video MP4" : "Sequenza XML") : ""}
+                        {step.id === "download" ? t.processing.firstUseOnly : step.id === "export" ? (exportFormat === "mp4" ? t.processing.mp4 : t.processing.xml) : ""}
                       </span>
                     </li>
                   ))}
                 </ol>
                 <div className="flex justify-center">
                   <button type="button" className="k-btn k-btn-secondario" disabled={isCancelling} onClick={cancelJob}>
-                    {isCancelling ? "Annullamento…" : "Annulla"}<span className="k-kbd">esc</span>
+                    {isCancelling ? t.processing.cancelling : t.processing.cancel}<span className="k-kbd">esc</span>
                   </button>
                 </div>
               </div>
@@ -1003,8 +996,8 @@ export default function App() {
               files={batchFiles}
               folder={batch.folder}
               settings={batch.settings}
-              chips={batch.chips}
-              engineError={engineStopped ? backendError : null}
+              chips={batch.chips(t)}
+              engineError={engineStopped ? backendError?.(t) ?? null : null}
               restartButton={restartButton}
               onSummary={setBatchSummary}
               onClose={closeBatch}
@@ -1014,7 +1007,7 @@ export default function App() {
           {/* Cut review */}
           {appStep === "editor" && selectedFile && (
             <div className="k-entra flex min-h-0 flex-1 flex-col gap-3 px-5 py-4">
-              {stoppedAlert("La revisione è salva. Riavvia il motore per esportare.")}
+              {stoppedAlert(t.engine.stoppedInReview)}
               {premiereAlert}
               {errorAlert}
               <div className={isFullscreen
@@ -1032,12 +1025,12 @@ export default function App() {
                 />
                 {isFullscreen && <div className="k-player-barra flex-none px-5 py-3">{playerControls}</div>}
                 <span className="pointer-events-none absolute top-3 left-3 rounded-[5px] bg-black/55 px-2 py-[3px] text-[11px] font-semibold text-white/85">
-                  Originale
+                  {t.editor.original}
                 </span>
               </div>
               {!isFullscreen && playerControls}
               {/* A click on a block includes or excludes its sentence; elsewhere it moves the playhead. */}
-              <div className="k-tl" aria-label="Timeline dei tagli"
+              <div className="k-tl" aria-label={t.editor.timeline}
                 onClick={(e) => {
                   if (e.target !== e.currentTarget) return;
                   const box = e.currentTarget.getBoundingClientRect();
@@ -1047,16 +1040,16 @@ export default function App() {
                   <button key={seg.id} type="button" className={`k-tl-blocco ${seg.selected ? "k-tl-on" : "k-tl-off"}`}
                     style={{ left: `${(seg.start / timelineDuration) * 100}%`, width: `${((seg.end - seg.start) / timelineDuration) * 100}%` }}
                     aria-pressed={seg.selected}
-                    aria-label={`${seg.selected ? "Escludi" : "Includi"} la frase delle ${clock(seg.start)}`}
+                    aria-label={t.editor.toggleBlock(seg.selected, clock(seg.start))}
                     title={seg.text}
                     onClick={() => toggleSegment(seg.id)} />
                 ))}
                 <span className="k-tl-testina" style={{ left: `${(currentTime / timelineDuration) * 100}%` }} />
               </div>
               <div className="t-nota flex items-center gap-4">
-                <span className="inline-flex items-center gap-1.5"><span className="block h-2 w-3.5 rounded-sm bg-(--tenuto)" />Tenuto</span>
-                <span className="inline-flex items-center gap-1.5"><span className="k-tl-off block h-2 w-3.5 rounded-sm" />Tagliato</span>
-                <span>Gli spazi tra i blocchi sono pause e riempitivi già tolti. Un clic su un blocco include o esclude la frase.</span>
+                <span className="inline-flex items-center gap-1.5"><span className="block h-2 w-3.5 rounded-sm bg-(--tenuto)" />{t.editor.kept}</span>
+                <span className="inline-flex items-center gap-1.5"><span className="k-tl-off block h-2 w-3.5 rounded-sm" />{t.editor.cut}</span>
+                <span>{t.editor.legend}</span>
               </div>
             </div>
           )}
@@ -1068,14 +1061,14 @@ export default function App() {
                 <span className="k-pop flex h-16 w-16 items-center justify-center rounded-full bg-(--ok-tenue) text-(--ok)">
                   <Icon name="spunta" size={30} stroke={2.2} />
                 </span>
-                <h1 className="t-titolo-grande m-0 mt-1">Montaggio pronto</h1>
-                <p className="m-0 text-(--testo-2)">Salvato nella cartella che hai scelto. L’originale non è stato modificato.</p>
+                <h1 className="t-titolo-grande m-0 mt-1">{t.done.title}</h1>
+                <p className="m-0 text-(--testo-2)">{t.done.text}</p>
                 {result.original > 0 && (
                   <div className="mt-3 grid w-full grid-cols-3 gap-px overflow-hidden rounded-[10px] border border-(--bordo-sottile) bg-(--bordo-sottile)">
                     {[
-                      ["Originale", clock(result.original), ""],
-                      ["Montato", clock(result.kept), ""],
-                      ["Tolti", `${clock(result.original - result.kept)} · −${Math.round((1 - result.kept / result.original) * 100)}%`, "text-(--accento-testo)"],
+                      [t.done.original, clock(result.original), ""],
+                      [t.done.edited, clock(result.kept), ""],
+                      [t.done.removed, `${clock(result.original - result.kept)} · −${Math.round((1 - result.kept / result.original) * 100)}%`, "text-(--accento-testo)"],
                     ].map(([label, value, tone]) => (
                       <div key={label} className="bg-(--superficie) p-3">
                         <div className="t-nota">{label}</div>
@@ -1085,23 +1078,23 @@ export default function App() {
                   </div>
                 )}
                 <div className="k-scheda w-full text-left">
-                  {OUTPUT_KINDS.filter(([kind]) => result.files[kind]).map(([kind, description]) => (
+                  {OUTPUT_KINDS.filter((kind) => result.files[kind]).map((kind) => (
                     <div key={kind} className="k-riga px-3.5 py-2.5">
                       <span className="flex h-[30px] w-[30px] items-center justify-center rounded-[7px] bg-(--accento-tenue) text-(--accento-testo)">
                         <Icon name="file" />
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="t-corpo-enf truncate">{fileName(result.files[kind]!)}</div>
-                        <div className="t-nota">{description}</div>
+                        <div className="t-nota">{t.done[kind]}</div>
                       </div>
                     </div>
                   ))}
                 </div>
                 {errorAlert}
                 <div className="mt-2 flex gap-2">
-                  <button type="button" className="k-btn k-btn-secondario" onClick={cancelEditing}>Nuovo video</button>
+                  <button type="button" className="k-btn k-btn-secondario" onClick={cancelEditing}>{t.done.newVideo}</button>
                   <button type="button" className="k-btn k-btn-primario" onClick={revealResult}>
-                    <Icon name="cartella" size={14} />{IS_MAC ? "Mostra nel Finder" : "Mostra in Esplora file"}
+                    <Icon name="cartella" size={14} />{IS_MAC ? t.done.revealFinder : t.done.revealExplorer}
                   </button>
                 </div>
               </div>
@@ -1112,9 +1105,10 @@ export default function App() {
         {showInspector && isInspectorVisible && (
           <Inspector
             locked={appStep === "processing"}
+            languagePicker={appStep === "upload"}
             multi={multi}
             style={editingStyle}
-            styleDescription={editingStyle === "custom" ? "Regola liberamente i controlli qui sotto." : EDITING_STYLES[editingStyle].description}
+            styleDescription={{ natural: t.inspector.styleNatural, dynamic: t.inspector.styleDynamic, custom: t.inspector.styleCustom }[editingStyle]}
             onStyle={chooseEditingStyle}
             format={exportFormat}
             onFormat={setExportFormat}
@@ -1140,10 +1134,10 @@ export default function App() {
         )}
 
         {appStep === "editor" && isTranscriptVisible && (
-          <aside aria-label="Trascrizione" className="k-entra-laterale flex min-h-0 w-[380px] flex-none flex-col border-l border-(--bordo-sottile) bg-(--laterale)">
+          <aside aria-label={t.editor.transcript} className="k-entra-laterale flex min-h-0 w-[380px] flex-none flex-col border-l border-(--bordo-sottile) bg-(--laterale)">
             <div className="flex h-11 flex-none items-center justify-between border-b border-(--bordo-sottile) px-4">
-              <span className="t-intestazione">Trascrizione</span>
-              <span className="t-nota k-num">{selectedCount} di {segments.length} frasi incluse</span>
+              <span className="t-intestazione">{t.editor.transcript}</span>
+              <span className="t-nota k-num">{t.editor.included(selectedCount, segments.length)}</span>
             </div>
             <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto p-2">
               {segments.map((seg) => {
@@ -1152,13 +1146,13 @@ export default function App() {
                   <div key={seg.id} ref={isActive ? activeSegmentRef : null}
                     className={`k-frase ${isActive ? "is-play" : ""} ${seg.selected ? "" : "is-off"}`}>
                     <button type="button" role="checkbox" className="k-check mt-px" aria-checked={seg.selected}
-                      aria-label={`Includi la frase delle ${clock(seg.start)}`} onClick={() => toggleSegment(seg.id)}>
+                      aria-label={t.editor.include(clock(seg.start))} onClick={() => toggleSegment(seg.id)}>
                       <Icon name="spunta" size={10} stroke={3.4} />
                     </button>
                     <span className="k-frase-tempo">{clock(seg.start)}</span>
                     <span className="k-frase-testo flex-1" onClick={() => toggleSegment(seg.id)}>{seg.text}</span>
                     <button type="button" className="k-frase-play k-tb -mt-0.5 -mr-1 h-[22px] w-[22px]"
-                      aria-label={`Riproduci dalle ${clock(seg.start)}`} onClick={() => playSegment(seg.start)}>
+                      aria-label={t.editor.playFrom(clock(seg.start))} onClick={() => playSegment(seg.start)}>
                       <PlayIcon size={10} />
                     </button>
                   </div>
@@ -1169,5 +1163,6 @@ export default function App() {
         )}
       </div>
     </div>
+    </I18n.Provider>
   );
 }

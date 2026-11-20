@@ -137,8 +137,8 @@ def test_xmeml_expresses_rates_that_stay_on_its_frames(rate, frame_count, expect
 @pytest.mark.parametrize(
     ("name", "problem"),
     [
-        ("plain", None), ("timecode", None), ("jitter", None), ("mkv", "MKV"),
-        ("variable", "frame rate variabile"), ("odd_rate", "12.500 fps"),
+        ("plain", None), ("timecode", None), ("jitter", None), ("mkv", {"code": "premiere_mkv", "params": {}}),
+        ("variable", {"code": "premiere_vfr", "params": {}}), ("odd_rate", {"code": "premiere_rate", "params": {"fps": 12.5}}),
     ],
 )
 def test_inspect_says_whether_a_source_can_go_to_premiere(client, sources, name, problem):
@@ -146,7 +146,7 @@ def test_inspect_says_whether_a_source_can_go_to_premiere(client, sources, name,
 
     assert response.status_code == 200, response.text
     found = response.json()["premiere_problem"]
-    assert found is None if problem is None else problem in found
+    assert found == problem
 
 
 def test_inspect_warns_about_audio_klipp_leaves_out(client, sources):
@@ -157,12 +157,9 @@ def test_inspect_warns_about_audio_klipp_leaves_out(client, sources):
     assert plain["warnings"] == []
     hlg = client.post("/inspect", json={"video_path": str(sources["hlg"])}).json()
     assert hlg["premiere_problem"] is None
-    assert hlg["warnings"] == [
-        "Il video è in HDR. La sequenza Premiere usa l'originale; il video MP4 resta HDR ma viene ridotto "
-        "a 8 bit, quindi nelle sfumature (cielo, pareti, ombre) possono comparire bande."
-    ]
-    assert two_tracks["warnings"] == ["Il file ha 2 tracce audio: Klipp analizza ed esporta solo la prima."]
-    assert "6 canali" in surround["warnings"][0]
+    assert hlg["warnings"] == [{"code": "hdr", "params": {}}]
+    assert two_tracks["warnings"] == [{"code": "audio_streams", "params": {"count": 2}}]
+    assert surround["warnings"] == [{"code": "audio_channels", "params": {"count": 6}}]
 
 
 def export(client, source, output, generate_xml=False):

@@ -55,6 +55,7 @@ app.add_middleware(
 class _Job:
     def __init__(self, status: str) -> None:
         self.status = status
+        self.params: dict = {}
         self.progress: float | None = 0.0
         self.cancel = threading.Event()
 
@@ -113,7 +114,7 @@ def _job() -> _Job:
 
 
 def _wait_for(lock: threading.Lock, status: str) -> None:
-    """Take ``lock``, showing ``status`` while waiting and honouring cancellation."""
+    """Take ``lock``, showing the ``status`` code while waiting and honouring cancellation."""
     while not lock.acquire(timeout=0.25):
         _set_job_state(status)
         _raise_if_cancelled()
@@ -132,16 +133,22 @@ _render_lock = threading.Lock()
 _download_lock = threading.Lock()
 
 
-def _set_job_state(status: str, progress: float | None = None) -> None:
+# Statuses and errors are codes with parameters: the app words them in the
+# language its user chose (frontend/src/i18n.ts).
+def _error(status_code: int, code: str, **params) -> HTTPException:
+    return HTTPException(status_code=status_code, detail={"code": code, "params": params})
+
+
+def _set_job_state(status: str, progress: float | None = None, **params) -> None:
     job = _job()
-    job.status = status
+    job.status, job.params = status, params
     if progress is not None:
         job.progress = max(0.0, min(1.0, progress))
 
 
 def _set_indeterminate_state(status: str) -> None:
     job = _job()
-    job.status = status
+    job.status, job.params = status, {}
     job.progress = None
 
 
@@ -149,7 +156,7 @@ def _begin_job(job_id: str, status: str) -> None:
     job = _Job(status)
     with _jobs_lock:
         if job_id in _jobs:
-            raise HTTPException(status_code=409, detail="Questa elaborazione è già in corso.")
+            raise _error(409, "job_running")
         _jobs[job_id] = job
     _this_job.job = job
 
@@ -165,7 +172,7 @@ def _raise_if_cancelled() -> None:
 
 
 def _cancelled_response() -> HTTPException:
-    return HTTPException(status_code=409, detail="Elaborazione annullata.")
+    return _error(409, "cancelled")
 
 
 @app.middleware("http")
@@ -178,7 +185,7 @@ async def require_local_app_token(request: Request, call_next):
         if not expected or not secrets.compare_digest(supplied, expected):
             from fastapi.responses import JSONResponse
 
-            return JSONResponse(status_code=401, content={"detail": "Richiesta non autorizzata."})
+            return JSONResponse(status_code=401, content={"detail": {"code": "unauthorized", "params": {}}})
     return await call_next(request)
 
 
@@ -220,9 +227,9 @@ class ExportRequest(BaseModel):
 def _input_video(path_value: str) -> Path:
     path = Path(path_value).expanduser().resolve()
     if path.suffix.lower() not in {".mp4", ".mov", ".mkv"}:
-        raise HTTPException(status_code=400, detail="Formato video non supportato.")
+        raise _error(400, "unsupported_format")
     if not path.is_file():
-        raise HTTPException(status_code=400, detail="Il file video non esiste o non è accessibile.")
+        raise _error(400, "source_missing")
     return path
 
 
@@ -246,11 +253,11 @@ def _output_path(path_value: str, source: Path) -> Path:
     """An .mp4 path renders the edit; an .xml path writes only the Premiere sequence."""
     path = Path(path_value).expanduser().resolve()
     if path.suffix.lower() not in {".mp4", ".xml"}:
-        raise HTTPException(status_code=400, detail="Scegli un percorso di esportazione .mp4 o .xml.")
+        raise _error(400, "export_extension")
     if path == source:
-        raise HTTPException(status_code=400, detail="Il file esportato non può sovrascrivere il video originale.")
+        raise _error(400, "export_overwrites_source")
     if not path.parent.is_dir():
-        raise HTTPException(status_code=400, detail="La cartella di destinazione non esiste.")
+        raise _error(400, "folder_missing")
     return path
 
 
@@ -264,7 +271,7 @@ def _probe(path: Path) -> MediaInfo:
     try:
         info = probe(path)
     except (av.FFmpegError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail="Il video non è leggibile o è danneggiato.") from exc
+        raise _error(422, "unreadable_video") from exc
     with _probes_lock:
         _probes[key] = info
         if len(_probes) > _TRANSCRIPT_CACHE_SIZE:
@@ -275,43 +282,31 @@ def _probe(path: Path) -> MediaInfo:
 def _media_info(path: Path) -> MediaInfo:
     info = _probe(path)
     if info.fps <= 0 or info.duration <= 0:
-        raise HTTPException(status_code=422, detail="Il video non ha durata o frame rate validi.")
+        raise _error(422, "invalid_timing")
     if not info.has_audio:
-        raise HTTPException(status_code=400, detail="Il video non contiene una traccia audio.")
+        raise _error(400, "no_audio")
     return info
 
 
-def _premiere_problem(info: MediaInfo) -> str | None:
+def _premiere_problem(info: MediaInfo) -> dict | None:
     """Why the source cannot become a reliable Premiere sequence, if it cannot."""
     if info.container.startswith("matroska"):
-        return (
-            "Premiere Pro non importa i file MKV. Converti la registrazione in MP4 o MOV senza ricodificarla "
-            "(in OBS: File › Remux registrazioni) e riprova."
-        )
+        return {"code": "premiere_mkv", "params": {}}
     if info.variable_frame_rate:
-        return (
-            "Il video ha un frame rate variabile: in Premiere audio e immagine potrebbero perdere la sincronia. "
-            "Convertilo a frame rate costante oppure esporta come video MP4."
-        )
+        return {"code": "premiere_vfr", "params": {}}
     if xmeml_rate(info.rate, _frame_count(info)) is None:
-        return f"Il frame rate di {info.fps:.3f} fps non è supportato per Premiere. Esporta come video MP4."
+        return {"code": "premiere_rate", "params": {"fps": round(info.fps, 3)}}
     return None
 
 
-def _media_warnings(info: MediaInfo) -> list[str]:
+def _media_warnings(info: MediaInfo) -> list[dict]:
     warnings = []
     if info.audio_streams > 1:
-        warnings.append(f"Il file ha {info.audio_streams} tracce audio: Klipp analizza ed esporta solo la prima.")
+        warnings.append({"code": "audio_streams", "params": {"count": info.audio_streams}})
     if info.channels > 2:
-        warnings.append(
-            f"La prima traccia audio ha {info.channels} canali: Klipp è pensato per audio mono o stereo "
-            "e la sequenza Premiere potrebbe non corrispondere alla sorgente."
-        )
+        warnings.append({"code": "audio_channels", "params": {"count": info.channels}})
     if info.hdr:
-        warnings.append(
-            "Il video è in HDR. La sequenza Premiere usa l'originale; il video MP4 resta HDR ma viene ridotto "
-            "a 8 bit, quindi nelle sfumature (cielo, pareti, ombre) possono comparire bande."
-        )
+        warnings.append({"code": "hdr", "params": {}})
     return warnings
 
 
@@ -357,9 +352,9 @@ def _transcribe(path: Path, req: AnalyzeRequest) -> tuple[Transcript, float, np.
     cancel = _job().cancel
 
     def report_download(fraction: float) -> None:
-        _set_job_state(f"Download del modello vocale: {fraction * model_size:.0f} di {model_size:.0f} MB…", fraction)
+        _set_job_state("downloading", fraction, done_mb=round(fraction * model_size), total_mb=round(model_size))
 
-    _wait_for(_download_lock, "In coda…")
+    _wait_for(_download_lock, "queued")
     try:
         if not models.is_installed(req.model_size):
             report_download(0.0)
@@ -367,21 +362,21 @@ def _transcribe(path: Path, req: AnalyzeRequest) -> tuple[Transcript, float, np.
     finally:
         _download_lock.release()
     # Waiting jobs hold no audio: a long queue costs no memory.
-    _wait_for(_transcription_lock, "In coda…")
+    _wait_for(_transcription_lock, "queued")
     try:
         # The same video may have been queued twice.
         if cached := _cached_transcript(key):
             return cached
-        _set_job_state("Estrazione audio…", 0.05)
+        _set_job_state("extracting_audio", 0.05)
         audio = decode_audio(str(path))
         _raise_if_cancelled()
-        _set_indeterminate_state("Caricamento del modello vocale…")
+        _set_indeterminate_state("loading_model")
         transcript = SemanticVideoEngine.transcribe(
             audio,
             str(model_dir),
             language=_language_code(req.language),
             should_cancel=cancel.is_set,
-            on_progress=lambda fraction: _set_job_state("Trascrizione…", 0.1 + 0.85 * fraction),
+            on_progress=lambda fraction: _set_job_state("transcribing", 0.1 + 0.85 * fraction),
             batch_size=_batch_size(req.model_size),
         )
         result = (transcript, len(audio) / SAMPLE_RATE, loudness_envelope(audio))
@@ -485,7 +480,7 @@ def inspect_video(req: InspectRequest):
 
 @app.post("/analyze")
 def analyze_video(req: AnalyzeRequest):
-    _begin_job(req.job_id, "Preparazione video…")
+    _begin_job(req.job_id, "preparing")
     try:
         video_path = _input_video(req.video_path)
         info = _media_info(video_path)
@@ -502,11 +497,8 @@ def analyze_video(req: AnalyzeRequest):
         raw_segments = align_to_frames(raw_segments, info.rate, info.audio_offset, loudness, _frame_count(info))
 
         if not raw_segments:
-            raise HTTPException(
-                status_code=422,
-                detail="Non ho trovato parlato utilizzabile. Prova un altro video o un modello più preciso.",
-            )
-        _set_job_state("Preparazione della trascrizione…", 0.95)
+            raise _error(422, "no_speech")
+        _set_job_state("finishing_transcript", 0.95)
         return {
             "segments": [
                 {"id": i, "start": seg["start"], "end": seg["end"], "text": seg["text"], "selected": True}
@@ -518,9 +510,9 @@ def analyze_video(req: AnalyzeRequest):
     except JobCancelled:
         raise _cancelled_response() from None
     except models.ModelUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        raise _error(503, exc.code, **exc.params) from exc
     except Exception as exc:
-        raise _failure("l'analisi", exc) from exc
+        raise _failure("analysis", exc) from exc
     finally:
         gc.collect()
         _end_job(req.job_id)
@@ -531,7 +523,12 @@ def analyze_video(req: AnalyzeRequest):
 @app.get("/progress")
 async def get_progress():
     with _jobs_lock:
-        return {"jobs": {job_id: {"status": job.status, "progress": job.progress} for job_id, job in _jobs.items()}}
+        return {
+            "jobs": {
+                job_id: {"status": job.status, "params": job.params, "progress": job.progress}
+                for job_id, job in _jobs.items()
+            }
+        }
 
 
 class CancelRequest(BaseModel):
@@ -545,7 +542,7 @@ async def cancel_job(req: CancelRequest | None = None):
         jobs = [job for job_id, job in _jobs.items() if req is None or req.job_id in (None, job_id)]
     for job in jobs:
         job.cancel.set()
-        job.status = "Annullamento…"
+        job.status, job.params = "cancelling", {}
     return {"cancelled": bool(jobs)}
 
 
@@ -571,18 +568,16 @@ def _out_of_space(exc: Exception) -> bool:
 
 
 def _failure(action: str, exc: Exception) -> HTTPException:
-    """A message the user can act on, with the details left in the backend log."""
+    """An error the user can act on, with the details left in the backend log."""
     traceback.print_exception(exc, file=sys.stderr)
     text = str(exc)
     if _out_of_space(exc):
-        detail = "Spazio su disco esaurito. Libera spazio o scegli un'altra cartella e riprova."
-    elif isinstance(exc, PermissionError) or "Permission denied" in text:
-        detail = "Klipp non ha il permesso di scrivere nella cartella scelta. Scegli un'altra cartella."
-    elif isinstance(exc, RenderFailed):
-        detail = "Il rendering del video non è riuscito. I dettagli sono nel log di Klipp."
-    else:
-        detail = f"Si è verificato un errore imprevisto durante {action}. I dettagli sono nel log di Klipp."
-    return HTTPException(status_code=500, detail=detail)
+        return _error(500, "disk_full")
+    if isinstance(exc, PermissionError) or "Permission denied" in text:
+        return _error(500, "permission_denied")
+    if isinstance(exc, RenderFailed):
+        return _error(500, "render_failed")
+    return _error(500, "unexpected", action=action)
 
 
 def _run_ffmpeg(command: list[str], output_path: Path, duration: float, on_progress, *, stall_after: float) -> None:
@@ -891,7 +886,7 @@ def _render_with_fallback(
 
 @app.post("/export")
 def export_video(req: ExportRequest):
-    _begin_job(req.job_id, "Preparazione esportazione…")
+    _begin_job(req.job_id, "preparing_export")
     temp_paths: list[Path] = []
     try:
         source_path = _input_video(req.video_path)
@@ -900,7 +895,7 @@ def export_video(req: ExportRequest):
         render = output_path.suffix.lower() == ".mp4"
         selected = sorted((s for s in req.segments if s.selected), key=lambda s: (s.start, s.end))
         if not selected:
-            raise HTTPException(status_code=400, detail="Seleziona almeno un segmento da esportare.")
+            raise _error(400, "no_segments_selected")
 
         video = _media_info(source_path)
         try:
@@ -910,18 +905,15 @@ def export_video(req: ExportRequest):
                 _frame_count(video),
             )
         except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            raise _error(422, "overlapping_segments") from exc
         if not clips:
-            raise HTTPException(status_code=400, detail="Nessun segmento valido da esportare.")
+            raise _error(400, "no_valid_segments")
         if (req.generate_xml or not render) and (problem := _premiere_problem(video)):
             raise HTTPException(status_code=422, detail=problem)
         xml_path = output_path.with_name(f"{output_path.stem}_premiere.xml") if render else output_path
         targets = [output_path, *[output_path.with_suffix(".srt")] * req.generate_srt, *[xml_path] * (render and req.generate_xml)]
         if not req.overwrite and (existing := next((path for path in targets if path.exists()), None)):
-            raise HTTPException(
-                status_code=409,
-                detail=f"Esiste già {existing.name} nella cartella scelta: Klipp non lo sovrascrive.",
-            )
+            raise _error(409, "output_exists", name=existing.name)
         target_width = max(2, video.width - video.width % 2)
         target_height = max(2, video.height - video.height % 2)
         # Zoom in on a clip that follows a pause, to hide the jump in the picture.
@@ -947,14 +939,10 @@ def export_video(req: ExportRequest):
             encoder = detect_hardware_config(target_width, target_height, float(video.rate))
             needed = _render_space(video, float(output_duration), encoder)
             if shutil.disk_usage(output_path.parent).free < needed:
-                raise HTTPException(
-                    status_code=507,
-                    detail=f"Spazio su disco insufficiente: per questo video servono circa {needed / 1e9:.1f} GB "
-                    "liberi nella cartella scelta.",
-                )
+                raise _error(507, "disk_space", needed_bytes=needed)
 
             video_temp = temp_output(".mp4")
-            _wait_for(_render_lock, "In coda per il rendering…")
+            _wait_for(_render_lock, "queued_render")
             try:
                 _render_with_fallback(
                     ffmpeg_executable(),
@@ -970,7 +958,7 @@ def export_video(req: ExportRequest):
                     output_duration=float(output_duration),
                     encoder=encoder,
                     threads=min(os.cpu_count() or 4, 8),
-                    on_progress=lambda fraction: _set_job_state("Rendering video…", fraction),
+                    on_progress=lambda fraction: _set_job_state("rendering", fraction),
                 )
             finally:
                 _render_lock.release()
@@ -992,15 +980,14 @@ def export_video(req: ExportRequest):
             )
             outputs["premiere_xml"] = (xml_temp, xml_path)
 
-        _set_job_state("Salvataggio file…", 0.98)
+        _set_job_state("saving", 0.98)
         for written in outputs.values():
             if written is not None:
                 os.replace(*written)
 
-        _set_job_state("Esportazione completata.", 1.0)
+        _set_job_state("export_done", 1.0)
         return {
             "status": "success",
-            "message": f"Esportazione completata.\n\n{output_path.parent}",
             "files": {name: str(written[1]) if written else None for name, written in outputs.items()},
         }
     except HTTPException:
@@ -1008,7 +995,7 @@ def export_video(req: ExportRequest):
     except JobCancelled:
         raise _cancelled_response() from None
     except Exception as exc:
-        raise _failure("l'esportazione", exc) from exc
+        raise _failure("export", exc) from exc
     finally:
         try:
             for path in temp_paths:

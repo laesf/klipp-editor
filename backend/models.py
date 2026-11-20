@@ -15,7 +15,11 @@ CHUNK_SIZE = 1 << 20
 
 
 class ModelUnavailable(Exception):
-    """The model is not installed and could not be downloaded."""
+    """The model is not installed and could not be downloaded; ``code`` names why for the app."""
+
+    def __init__(self, code: str, **params) -> None:
+        super().__init__(code, params)
+        self.code, self.params = code, params
 
 
 @dataclass(frozen=True)
@@ -139,10 +143,7 @@ def ensure_model(
                 )
             completed += file.size
     except httpx.HTTPError as exc:
-        raise ModelUnavailable(
-            f"Per scaricare il modello vocale «{name}» ({model.size / 1e6:.0f} MB) serve una connessione "
-            "a internet. Controlla la connessione e riprova: il download riprenderà da dove si è fermato."
-        ) from exc
+        raise ModelUnavailable("model_offline", model=name, size_mb=round(model.size / 1e6)) from exc
     finally:
         if owns_client:
             client.close()
@@ -188,5 +189,5 @@ def _download(
 
     if partial.stat().st_size != file.size or digest.hexdigest() != file.sha256:
         partial.unlink()
-        raise ModelUnavailable("Il modello vocale scaricato è danneggiato. Riprova per scaricarlo di nuovo.")
+        raise ModelUnavailable("model_corrupted")
     os.replace(partial, target)

@@ -76,7 +76,7 @@ fn allow_media_file(app: AppHandle, path: String) -> Result<(), String> {
         .unwrap_or_default()
         .to_ascii_lowercase();
     if !["mp4", "mov", "mkv"].contains(&extension.as_str()) || !path.is_file() {
-        return Err("Seleziona un file video MP4, MOV o MKV valido.".into());
+        return Err("invalid_video".into());
     }
     app.asset_protocol_scope()
         .allow_file(&path)
@@ -88,7 +88,7 @@ fn allow_media_file(app: AppHandle, path: String) -> Result<(), String> {
 fn reveal_file(path: String) -> Result<(), String> {
     let path = std::path::PathBuf::from(path);
     if !path.is_file() {
-        return Err("Il file non esiste più.".into());
+        return Err("file_missing".into());
     }
     #[cfg(target_os = "macos")]
     let mut command = std::process::Command::new("open");
@@ -104,6 +104,123 @@ fn reveal_file(path: String) -> Result<(), String> {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     command.arg(path.parent().unwrap_or(&path));
     command.spawn().map(drop).map_err(|error| error.to_string())
+}
+
+/// Rebuilds the macOS menu bar in the interface language; other systems have no menu bar.
+#[tauri::command]
+fn set_menu_language(app: AppHandle, language: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    app.set_menu(app_menu(&app, &language).map_err(|error| error.to_string())?)
+        .map_err(|error| error.to_string())?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, language);
+    Ok(())
+}
+
+/// Tauri's default macOS menu, worded as macOS words it in Italian or English.
+#[cfg(target_os = "macos")]
+fn app_menu(app: &AppHandle, language: &str) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{
+        AboutMetadata, Menu, PredefinedMenuItem as Item, Submenu, HELP_SUBMENU_ID,
+        WINDOW_SUBMENU_ID,
+    };
+    let info = app.package_info();
+    let name = &info.name;
+    let italian = language == "it";
+    let text = |it: &str, en: &str| {
+        if italian {
+            it.to_owned()
+        } else {
+            en.to_owned()
+        }
+    };
+    let about = AboutMetadata {
+        name: Some(name.clone()),
+        version: Some(info.version.to_string()),
+        copyright: app.config().bundle.copyright.clone(),
+        authors: app.config().bundle.publisher.clone().map(|p| vec![p]),
+        ..Default::default()
+    };
+    let close = text("Chiudi", "Close Window");
+    Menu::with_items(
+        app,
+        &[
+            &Submenu::with_items(
+                app,
+                name,
+                true,
+                &[
+                    &Item::about(
+                        app,
+                        Some(&text(
+                            &format!("Informazioni su {name}"),
+                            &format!("About {name}"),
+                        )),
+                        Some(about),
+                    )?,
+                    &Item::separator(app)?,
+                    &Item::services(app, Some(&text("Servizi", "Services")))?,
+                    &Item::separator(app)?,
+                    &Item::hide(
+                        app,
+                        Some(&text(&format!("Nascondi {name}"), &format!("Hide {name}"))),
+                    )?,
+                    &Item::hide_others(app, Some(&text("Nascondi altre", "Hide Others")))?,
+                    &Item::separator(app)?,
+                    &Item::quit(
+                        app,
+                        Some(&text(&format!("Esci da {name}"), &format!("Quit {name}"))),
+                    )?,
+                ],
+            )?,
+            &Submenu::with_items(
+                app,
+                "File",
+                true,
+                &[&Item::close_window(app, Some(&close))?],
+            )?,
+            &Submenu::with_items(
+                app,
+                text("Modifica", "Edit"),
+                true,
+                &[
+                    &Item::undo(app, Some(&text("Annulla", "Undo")))?,
+                    &Item::redo(app, Some(&text("Ripeti", "Redo")))?,
+                    &Item::separator(app)?,
+                    &Item::cut(app, Some(&text("Taglia", "Cut")))?,
+                    &Item::copy(app, Some(&text("Copia", "Copy")))?,
+                    &Item::paste(app, Some(&text("Incolla", "Paste")))?,
+                    &Item::select_all(app, Some(&text("Seleziona tutto", "Select All")))?,
+                ],
+            )?,
+            &Submenu::with_items(
+                app,
+                text("Vista", "View"),
+                true,
+                &[&Item::fullscreen(
+                    app,
+                    Some(&text(
+                        "Attiva/disattiva modalità a tutto schermo",
+                        "Toggle Full Screen",
+                    )),
+                )?],
+            )?,
+            // macOS lists the open windows in the submenu with this id.
+            &Submenu::with_id_and_items(
+                app,
+                WINDOW_SUBMENU_ID,
+                text("Finestra", "Window"),
+                true,
+                &[
+                    &Item::minimize(app, Some(&text("Contrai", "Minimize")))?,
+                    &Item::maximize(app, Some(&text("Ridimensiona", "Zoom")))?,
+                    &Item::separator(app)?,
+                    &Item::close_window(app, Some(&close))?,
+                ],
+            )?,
+            &Submenu::with_id_and_items(app, HELP_SUBMENU_ID, text("Aiuto", "Help"), true, &[])?,
+        ],
+    )
 }
 
 #[cfg(debug_assertions)]
@@ -207,10 +324,7 @@ fn start_backend(app: &AppHandle) {
         Err(error) => {
             log_backend(&mut log, &format!("failed to start: {error}"));
             if let Ok(mut failure) = state.failure.lock() {
-                *failure = Some(
-                    "Il motore video non si è avviato. Riavvia Klipp; se il problema resta, reinstallalo."
-                        .into(),
-                );
+                *failure = Some("engine_not_started".into());
             }
             return;
         }
@@ -234,7 +348,7 @@ fn start_backend(app: &AppHandle) {
                 CommandEvent::Error(error) => format!("error: {error}"),
                 CommandEvent::Terminated(payload) => {
                     if current() {
-                        record_backend_failure(&handle, "Il motore video si è arrestato.");
+                        record_backend_failure(&handle, "engine_stopped");
                     }
                     format!("stopped with code {:?}", payload.code)
                 }
@@ -272,7 +386,8 @@ pub fn run() {
             backend_connection,
             allow_media_file,
             restart_backend,
-            reveal_file
+            reveal_file,
+            set_menu_language
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Klipp")

@@ -103,10 +103,10 @@ def main() -> int:
                 print(name, "->", sorted(path.name for path in folder.iterdir() if path.name.startswith("edit")))
             assert (folder / "edit.mp4").stat().st_size > 0 and (folder / "edit_premiere.xml").exists()
             # Loads the real model through ctranslate2, which the tests replace;
-            # a tone has no speech, so the analysis ends with that message.
+            # a tone has no speech, so the analysis ends with that error.
             status, result = call("/analyze", {"video_path": str(source), "language": "Italiano", "model_size": "tiny",
                                                "remove_fillers": True, "max_pause": 0.45, "pre_pad": 0.1, "post_pad": 0.2})
-            assert status == 200 or (status == 422 and "parlato" in result["detail"]), (status, result)
+            assert status == 200 or (status == 422 and result["detail"]["code"] == "no_speech"), (status, result)
             print("analysis:", status, result.get("detail", f"{len(result.get('segments', []))} segments"))
             native = sorted({Path(path).name for path in loaded_libraries(process.pid)
                              if any(name in path.lower() for name in ("ctranslate2", "cudnn", "cublas", "iomp", "openblas"))})
