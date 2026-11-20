@@ -9,9 +9,14 @@ permissions:
   contents: write
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
   build:
     name: ${{ matrix.name }}
+    needs: checks
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -55,8 +60,20 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: Install Python build dependencies
-        run: python -m pip install -r backend/requirements-build.txt
+      - name: Install Python build and test dependencies
+        run: python -m pip install -r backend/requirements-dev.txt
+
+      # FFmpeg's x86 assembly needs NASM; Apple Silicon and Windows do not.
+      - name: Install NASM
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        run: brew install nasm
+
+      - name: Build the LGPL FFmpeg and PyAV
+        run: python backend/build_ffmpeg.py
+
+      - name: Test the backend
+        run: python -m pytest
+        working-directory: backend
 
       - name: Install frontend dependencies
         run: npm ci --prefix frontend
@@ -96,6 +113,9 @@ jobs:
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: python backend/build_sidecar.py
+
+      - name: Export through the built sidecar
+        run: python backend/smoke_sidecar.py
 
       - name: Prepare Windows code signing
         if: runner.os == 'Windows'
@@ -147,3 +167,14 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+      # The LGPL asks for the source of the FFmpeg each installer carries, so
+      # it sits next to the installers it belongs to.
+      - name: Attach the FFmpeg source to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          archive="ffmpeg-sources-${{ matrix.target }}.zip"
+          python -c "import shutil, sys; shutil.make_archive(sys.argv[1][:-4], 'zip', 'backend/build/ffmpeg-sources')" "$archive"
+          gh release upload "${{ github.ref_name }}" "$archive" --clobber

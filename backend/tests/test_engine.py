@@ -1,7 +1,11 @@
+import subprocess
+
+import faster_whisper
+import imageio_ffmpeg
 import numpy as np
 import pytest
 
-from engine import LOUDNESS_FRAME, SAMPLE_RATE, JobCancelled, SemanticVideoEngine, Word, loudness_envelope
+from engine import LOUDNESS_FRAME, SAMPLE_RATE, JobCancelled, SemanticVideoEngine, Word, decode_audio, loudness_envelope
 
 
 def transcript_of(*segments):
@@ -72,6 +76,69 @@ def test_keeps_fillers_when_removal_is_disabled():
     segments = cut([("Allora", 1.0, 1.3), ("ehm", 1.35, 1.6), ("partiamo", 1.65, 2.1)], remove_fillers=False)
 
     assert [segment["text"] for segment in segments] == ["Allora ehm partiamo"]
+
+
+def words_of(sentence, start=1.0, step=0.3):
+    """Words 0.25 s long and 0.05 s apart; "|" is a 0.6 s pause."""
+    words, time = [], start
+    for text in sentence.split():
+        if text == "|":
+            time += 0.6
+            continue
+        words.append((text, time, time + 0.25))
+        time += step
+    return words
+
+
+def spoken(segments):
+    return " ".join(segment["text"] for segment in segments)
+
+
+@pytest.mark.parametrize(
+    ("sentence", "kept"),
+    [
+        ("Ciao. Oggi vi parlo di | Oggi vi parlo di come", "Ciao. Oggi vi parlo di come"),
+        # A cut-off word marks the restart even without a pause.
+        ("Ciao. Oggi vi par, oggi vi parlo di come", "Ciao. oggi vi parlo di come"),
+        ("Ciao, oggi vi parlo di? | Oggi vi parlo di come", "Ciao, Oggi vi parlo di come"),
+    ],
+)
+def test_drops_the_first_take_of_a_restarted_phrase(sentence, kept):
+    assert spoken(cut(words_of(sentence), remove_fillers=True)) == kept
+
+
+def test_a_restart_after_a_pause_needs_no_punctuation():
+    speech = [("Allora", 1.0, 1.3), ("la", 1.8, 1.9), ("prima", 1.9, 2.2), ("la", 3.0, 3.1), ("prima", 3.1, 3.4), ("cosa", 3.4, 3.7)]
+
+    assert spoken(cut(speech, remove_fillers=True)) == "Allora la prima cosa"
+    assert cut(speech, remove_fillers=True)[-1]["start"] > 2.2
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Il risultato è stato molto difficile. Molto difficile da ottenere.",
+        "Lo diciamo molto molto chiaramente.",
+        "Contiamo: uno due tre, uno due tre, via.",
+    ],
+)
+def test_keeps_repetitions_said_on_purpose(sentence):
+    assert spoken(cut(words_of(sentence), remove_fillers=True)) == sentence
+
+
+def test_the_pause_between_takes_is_measured_on_the_audio():
+    # Whisper's timestamps leave no gap; only the audio shows whether the speaker stopped.
+    speech = words_of("Ciao, oggi vi parlo di oggi vi parlo di come")
+    restart, flowing = envelope(10, [(1.0, 2.5), (3.1, 5.0)]), envelope(10, [(1.0, 2.5), (2.7, 5.0)])
+
+    assert spoken(cut(speech, remove_fillers=True, loudness=restart)) == "Ciao, oggi vi parlo di come"
+    assert spoken(cut(speech, remove_fillers=True, loudness=flowing)) == "Ciao, oggi vi parlo di oggi vi parlo di come"
+
+
+def test_keeps_false_starts_when_removal_is_disabled():
+    sentence = "Ciao. Oggi vi parlo di | Oggi vi parlo di come si monta."
+
+    assert spoken(cut(words_of(sentence), remove_fillers=False)) == sentence.replace("| ", "")
 
 
 def test_returns_no_segments_without_speech():
@@ -174,6 +241,26 @@ def test_keeps_boundaries_that_are_already_silent():
     assert cut(*speech, remove_fillers=False, loudness=loudness) == cut(*speech, remove_fillers=False)
 
 
+def test_cuts_a_pause_hidden_inside_a_word_timestamp():
+    # On real speech Whisper stretched "sappiamo" over a 1 s pause and the hesitation after it.
+    speech = [("Come", 0.5, 0.9), ("sappiamo", 1.0, 3.2), ("oggi", 3.2, 3.6)]
+    loudness = envelope(10, [(0.5, 1.5), (2.6, 3.6)])
+
+    first, second = cut(speech, remove_fillers=False, loudness=loudness)
+
+    assert first["end"] == pytest.approx(1.5 + 0.2)
+    assert second["start"] == pytest.approx(2.6 - 0.1)
+    assert first["text"] == "Come"
+    assert second["text"] == "sappiamo oggi"
+
+
+def test_keeps_short_silences_inside_words():
+    speech = [("Uno", 0.5, 1.6)]
+    loudness = envelope(10, [(0.5, 0.9), (1.3, 1.6)])
+
+    assert len(cut(speech, remove_fillers=False, loudness=loudness)) == 1
+
+
 def test_snapping_never_overlaps_neighbouring_segments():
     speech = [("Uno.", 1.0, 1.5), ("Due", 1.6, 2.0)]
     loudness = envelope(10, [(0.8, 1.58), (1.52, 2.3)])
@@ -197,14 +284,70 @@ def test_transcribe_keeps_whisper_segments_and_clamps_timestamps(transcript, sil
     ]
 
 
-def test_transcribe_passes_language_to_whisper(transcript, silence):
+def test_transcribe_passes_language_and_batch_size_to_whisper(transcript, silence):
     model = transcript([[("Hello", 1.0, 1.4)]])
 
     SemanticVideoEngine.transcribe(silence, "model", language="en")
     assert model.options["language"] == "en"
+    assert "batch_size" not in model.options
+
+    SemanticVideoEngine.transcribe(silence, "model", batch_size=4)
+    assert model.options["batch_size"] == 4
 
     SemanticVideoEngine.transcribe(silence, "model", language="auto")
     assert model.options["language"] is None
+
+
+def test_transcribes_long_audio_in_windows_split_in_silence(transcript):
+    audio = np.full(SAMPLE_RATE * 1200, 0.1, dtype=np.float32)
+    pause = SAMPLE_RATE * 612
+    audio[pause : pause + SAMPLE_RATE] = 0
+    model = transcript([[("Ciao", 0.5, 0.9)]])
+
+    result = SemanticVideoEngine.transcribe(audio, "model", language="auto")
+
+    assert model.calls == 2
+    assert result[0] == [Word(" Ciao", 0.5, 0.9)]
+    (word,) = result[1]
+    assert 612 <= word.start - 0.5 <= 613
+    # The second window keeps the language detected in the first.
+    assert model.options["language"] == "it"
+
+
+def looping(model, looping_calls):
+    """Make the first ``looping_calls`` transcriptions of a fake model come back as loops."""
+    original, calls = model.transcribe, []
+
+    def transcribe(audio, **options):
+        calls.append(options)
+        segments, info = original(audio, **options)
+        segments = list(segments)
+        if len(calls) <= looping_calls:
+            segments[0].compression_ratio = 4.0
+        return iter(segments), info
+
+    model.transcribe = transcribe
+    return calls
+
+
+@pytest.mark.parametrize(("sequential_loops", "forbids_repeats"), [(0, False), (1, True)])
+def test_decodes_again_a_batched_chunk_stuck_in_a_loop(monkeypatch, silence, sequential_loops, forbids_repeats):
+    from conftest import FakeWhisperModel
+
+    batched = FakeWhisperModel([[("Poi", 1.0, 1.2), ("—", 1.2, 1.3)], [("Fine.", 8.0, 8.4)]])
+    looping(batched, 1)
+    sequential = FakeWhisperModel([[("Poi", 0.5, 0.7), ("entrò", 0.8, 1.1)]])
+    calls = looping(sequential, sequential_loops)
+    models = {True: batched, False: sequential}
+    monkeypatch.setattr(SemanticVideoEngine, "_get_or_load_model", classmethod(lambda cls, model_dir, batched: models[batched]))
+
+    result = SemanticVideoEngine.transcribe(silence, "model", batch_size=4)
+
+    # The loop is decoded again from the start of the window up to the next segment.
+    assert result == [[Word(" Poi", 0.5, 0.7), Word(" entrò", 0.8, 1.1)], [Word(" Fine.", 8.0, 8.4)]]
+    assert all(call["temperature"] == 0.0 and "batch_size" not in call for call in calls)
+    # Repeats are forbidden only when the plain decoding loops as well.
+    assert [call.get("no_repeat_ngram_size") for call in calls] == ([None, 3] if forbids_repeats else [None])
 
 
 def test_transcribe_reports_progress_through_the_audio(transcript, silence):
@@ -227,3 +370,22 @@ def test_transcribe_stops_when_cancelled(transcript, silence):
         SemanticVideoEngine.transcribe(silence, "model", should_cancel=lambda: len(consumed) >= 2)
 
     assert len(consumed) == 2
+
+
+def test_decodes_the_same_samples_as_faster_whisper(tmp_path):
+    # Stereo AAC at 44.1 kHz, long enough for several of the 500,000-sample
+    # groups faster-whisper resamples at a time. decode_audio builds on its
+    # private helpers, so an upgrade that changes them fails here.
+    path = tmp_path / "speech.m4a"
+    subprocess.run([
+        imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "lavfi",
+        "-i", "aevalsrc=0.3*sin(440*2*PI*t)|0.2*sin(587*2*PI*t)+0.05*(random(0)-0.5):s=44100:d=25",
+        "-c:a", "aac", str(path),
+    ], check=True)
+
+    ours = decode_audio(str(path))
+    theirs = faster_whisper.decode_audio(str(path))
+
+    assert ours.dtype == theirs.dtype == np.float32
+    assert len(ours) == pytest.approx(25 * SAMPLE_RATE, rel=0.01)
+    np.testing.assert_array_equal(ours, theirs)

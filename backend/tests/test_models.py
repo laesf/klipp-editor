@@ -67,8 +67,10 @@ def test_installed_models_are_used_without_the_network():
 
 
 def test_explains_that_a_connection_is_needed_when_offline():
-    with pytest.raises(models.ModelUnavailable, match="connessione a internet"):
+    with pytest.raises(models.ModelUnavailable) as raised:
         models.ensure_model("test", client=Hub(fail=True).client())
+
+    assert (raised.value.code, raised.value.params) == ("model_offline", {"model": "test", "size_mb": round(models.MODELS["test"].size / 1e6)})
 
     assert not models.is_installed("test")
 
@@ -104,7 +106,7 @@ def test_never_installs_a_damaged_file():
     damaged[1000] ^= 0xFF
     hub = Hub({"config.json": CONFIG, "model.bin": bytes(damaged)})
 
-    with pytest.raises(models.ModelUnavailable, match="danneggiato"):
+    with pytest.raises(models.ModelUnavailable, match="model_corrupted"):
         models.ensure_model("test", client=hub.client())
 
     directory = models.model_dir("test")

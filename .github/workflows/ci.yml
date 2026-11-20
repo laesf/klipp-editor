@@ -1,9 +1,12 @@
 name: CI
 
 on:
+  # Every branch, so work is tested before a pull request exists.
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
+  # The release workflow runs these checks before it builds installers.
+  workflow_call:
 
 permissions:
   contents: read
@@ -14,8 +17,12 @@ concurrency:
 
 jobs:
   backend:
-    name: Backend tests
-    runs-on: ubuntu-latest
+    # Windows is the platform no developer machine covers, and its runners cost
+    # a fifth of macOS ones. macOS is tested where the code is written and
+    # again by every release build.
+    name: Backend, sidecar and app on Windows
+    runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -27,12 +34,63 @@ jobs:
 
       - run: python -m pip install -r backend/requirements-dev.txt
 
+      # Replaces PyPI's PyAV with one built on the LGPL FFmpeg the app ships,
+      # so the tests and the sidecar use the same libraries.
+      - name: Build the LGPL FFmpeg and PyAV
+        run: python backend/build_ffmpeg.py
+
       - run: python -m pytest
         working-directory: backend
+
+      # The license notices list the npm packages and Rust crates, so both have
+      # to be installed before the sidecar build writes them.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: frontend/src-tauri
+
+      - run: npm ci --prefix frontend
+
+      - name: Build the sidecar and the license notices
+        run: python backend/build_sidecar.py
+
+      - name: Export through the sidecar
+        run: python backend/smoke_sidecar.py
+
+      # The installer as users get it, unsigned: it has to install, carry the
+      # notices, start the engine and leave nothing running once killed.
+      - name: Build, install and start the Windows app
+        shell: pwsh
+        run: |
+          # Otherwise only the last command's exit code fails the step.
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ErrorActionPreference = "Stop"
+          npm run tauri --prefix frontend -- build --bundles nsis
+          $installer = Get-ChildItem frontend/src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Start-Process $installer.FullName -ArgumentList "/S" -Wait
+          $app = Get-ChildItem $env:LOCALAPPDATA -Recurse -Filter klipp.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $app) { throw "Klipp.exe was not installed" }
+          Write-Output "Installed at $($app.FullName)"
+          python backend/smoke_app.py $app.FullName
+
+      # So the installer can be tried on a real Windows PC.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: frontend/src-tauri/target/release/bundle/nsis/*-setup.exe
+          retention-days: 7
 
   desktop:
     name: Frontend and Tauri host
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -62,15 +120,22 @@ jobs:
         run: npm run build
         working-directory: frontend
 
+      - name: Frontend tests, including the approved icon hashes
+        run: npm test
+        working-directory: frontend
+
       # tauri-build requires the bundled resources to exist; the real sidecar
-      # is only built for releases.
+      # is built and tested by the backend job.
       - name: Stub the backend sidecar
         run: |
-          mkdir -p frontend/src-tauri/binaries/server-backend
-          touch frontend/src-tauri/binaries/server-backend/server-backend
+          mkdir -p frontend/src-tauri/binaries/server-backend frontend/src-tauri/binaries/licenses
+          touch frontend/src-tauri/binaries/server-backend/server-backend frontend/src-tauri/binaries/licenses/FFMPEG.txt
 
       - run: cargo fmt --check
         working-directory: frontend/src-tauri
 
       - run: cargo clippy --all-targets -- -D warnings
+        working-directory: frontend/src-tauri
+
+      - run: cargo test
         working-directory: frontend/src-tauri
