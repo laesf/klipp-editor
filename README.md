@@ -88,6 +88,36 @@ npm run tauri build -- --target aarch64-apple-darwin --bundles dmg
 
 For an Intel Mac, use the `x86_64-apple-darwin` target on an Intel Mac.
 
+## Interface languages
+
+The interface is in Italian and English. It starts in English unless another language was chosen under Settings › Interface, on the main screen; the choice is kept in the web view's storage and applies at once to the whole app, the macOS menu bar included (items macOS adds by itself, and the open and save panels, follow the system language).
+
+Every text people see lives in `frontend/src/i18n.ts`. The engine and the Tauri host never send sentences: statuses, errors and warnings are codes with parameters (`{"code": "output_exists", "params": {"name": "…"}}` in an API `detail`, a bare code such as `engine_stopped` from the host), worded by the interface in the current language. `npm test` fails when a language misses a text, when the engine or the host reports a code with no text, or when a screen holds text outside the dictionaries.
+
+## App icon
+
+The approved icon artwork lives in two 1024×1024 RGBA masters in `frontend`:
+
+- `app-icon.png`: macOS framing (the tile is 824 px wide, with the whole shadow); it is also the default input of `tauri icon`;
+- `app-icon-windows.png`: tighter framing for Windows, so the monogram stays readable at 16–32 px.
+
+The toolbar logo `frontend/src/logo.png` is the tile alone, without the shadow.
+
+Regenerate the bundled desktop icons with:
+
+```sh
+cd frontend
+npm run icons
+```
+
+This builds the macOS set and the PNGs from `app-icon.png` and `icon.ico` from `app-icon-windows.png`, and leaves the Android, iOS and Store icons alone. Do not run `npx tauri icon` directly: it rewrites every platform's icons from a single image.
+
+`frontend/icons.sha256` holds the SHA-256 of the masters, the logo and every file in `src-tauri/icons`, and `npm test` (also run by CI) fails on any other content. After an approved icon change, update it from `frontend`:
+
+```sh
+shasum -a 256 app-icon.png app-icon-windows.png src/logo.png $(find src-tauri/icons -type f ! -name '.*' | sort) > icons.sha256
+```
+
 ## Tagged releases
 
 Pushing a `v*` tag builds a Windows x64 installer, a macOS Intel DMG, and a macOS Apple Silicon DMG. GitHub creates a draft release for review. The workflow requires signing credentials and stops if they are missing; unsigned desktop installers are not suitable for a public paid release.
