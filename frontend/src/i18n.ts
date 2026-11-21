@@ -33,6 +33,7 @@ const it = {
 
   engine: {
     restart: "Riavvia il motore",
+    showLog: "Mostra il log",
     startFailedTitle: "Il motore video non si è avviato",
     startFailedText: "Klipp analizza i video con un motore locale che questa volta non ha risposto. Riavvialo; se il problema resta, riavvia Klipp o reinstallalo.",
     logNote: "I dettagli tecnici sono nel log di Klipp (backend.log).",
@@ -242,6 +243,7 @@ const it = {
     padBefore: "Margine prima",
     padAfter: "Margine dopo",
     interface: "Interfaccia",
+    engineLog: "Log per l’assistenza",
     language: "Lingua",
     interfaceLanguage: "Lingua dell’interfaccia",
   },
@@ -300,6 +302,7 @@ const en: Messages = {
 
   engine: {
     restart: "Restart the engine",
+    showLog: "Show the log",
     startFailedTitle: "The video engine did not start",
     startFailedText: "Klipp analyses videos with a local engine, which did not respond this time. Restart it; if the problem persists, restart Klipp or reinstall it.",
     logNote: "The technical details are in the Klipp log (backend.log).",
@@ -508,6 +511,7 @@ const en: Messages = {
     padBefore: "Margin before",
     padAfter: "Margin after",
     interface: "Interface",
+    engineLog: "Log for support",
     language: "Language",
     interfaceLanguage: "Interface language",
   },

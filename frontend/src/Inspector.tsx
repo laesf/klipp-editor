@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { LOCALE_NAMES, useI18n, type Locale } from "./i18n";
 import { Icon, type IconName } from "./icons";
+import { RANGES } from "./settings";
 
 export type EditingStyle = "natural" | "dynamic" | "custom";
 export type ExportFormat = "premiere" | "mp4";
@@ -49,6 +50,7 @@ function Slider({ id, label, value, min, max, step, onChange }: {
 interface Props {
   locked: boolean;
   languagePicker: boolean;
+  onShowLog: () => void;
   multi: boolean;
   style: EditingStyle;
   styleDescription: string;
@@ -161,9 +163,9 @@ export default function Inspector(props: Props) {
           </button>
           {showTimings && (
             <div className="k-entra flex flex-col gap-3">
-              <Slider id="k-pausa" label={ti.minSilence} value={props.pause} min={0.4} max={2} step={0.1} onChange={props.onPause} />
-              <Slider id="k-pre" label={ti.padBefore} value={props.prePad} min={0.05} max={0.4} step={0.02} onChange={props.onPrePad} />
-              <Slider id="k-post" label={ti.padAfter} value={props.postPad} min={0.1} max={0.6} step={0.05} onChange={props.onPostPad} />
+              <Slider id="k-pausa" label={ti.minSilence} value={props.pause} {...RANGES.pause} onChange={props.onPause} />
+              <Slider id="k-pre" label={ti.padBefore} value={props.prePad} {...RANGES.prePad} onChange={props.onPrePad} />
+              <Slider id="k-post" label={ti.padAfter} value={props.postPad} {...RANGES.postPad} onChange={props.onPostPad} />
             </div>
           )}
         </div>
@@ -176,6 +178,10 @@ export default function Inspector(props: Props) {
           <select id="k-lingua-app" className="k-select w-[132px]" aria-label={ti.interfaceLanguage} value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
             {Object.entries(LOCALE_NAMES).map(([value, name]) => <option key={value} value={value} lang={value}>{name}</option>)}
           </select>
+        </div>
+        <div className="flex items-center gap-2.5">
+          <span className="flex-1">{ti.engineLog}</span>
+          <button type="button" className="k-btn k-btn-secondario" onClick={props.onShowLog}>{t.engine.showLog}</button>
         </div>
       </div>
       )}

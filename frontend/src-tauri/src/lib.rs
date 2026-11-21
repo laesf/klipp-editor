@@ -86,14 +86,27 @@ fn allow_media_file(app: AppHandle, path: String) -> Result<(), String> {
 /// Shows an exported file in Finder or Explorer, selected.
 #[tauri::command]
 fn reveal_file(path: String) -> Result<(), String> {
-    let path = std::path::PathBuf::from(path);
+    reveal(&std::path::PathBuf::from(path))
+}
+
+/// Shows the engine log, which support asks for, in Finder or Explorer.
+#[tauri::command]
+fn reveal_log(app: AppHandle) -> Result<(), String> {
+    let directory = app
+        .path()
+        .app_log_dir()
+        .map_err(|error| error.to_string())?;
+    reveal(&directory.join("backend.log"))
+}
+
+fn reveal(path: &std::path::Path) -> Result<(), String> {
     if !path.is_file() {
         return Err("file_missing".into());
     }
     #[cfg(target_os = "macos")]
     let mut command = std::process::Command::new("open");
     #[cfg(target_os = "macos")]
-    command.arg("-R").arg(&path);
+    command.arg("-R").arg(path);
     #[cfg(target_os = "windows")]
     let mut command = std::process::Command::new("explorer");
     // Explorer wants the flag and the path as a single argument.
@@ -102,7 +115,7 @@ fn reveal_file(path: String) -> Result<(), String> {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let mut command = std::process::Command::new("xdg-open");
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    command.arg(path.parent().unwrap_or(&path));
+    command.arg(path.parent().unwrap_or(path));
     spawn_reaped(command)
         .map(drop)
         .map_err(|error| error.to_string())
@@ -399,6 +412,7 @@ pub fn run() {
             allow_media_file,
             restart_backend,
             reveal_file,
+            reveal_log,
             set_menu_language
         ])
         .build(tauri::generate_context!())

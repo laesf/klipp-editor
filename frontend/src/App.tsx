@@ -8,6 +8,7 @@ import BatchQueue, { type BatchSettings, type BatchSummary } from "./BatchQueue"
 import Inspector, { type EditingStyle, type ExportFormat } from "./Inspector";
 import { Icon, PauseIcon, PlayIcon } from "./icons";
 import { advance, isExportPhase, stepStates, type JobMode } from "./steps";
+import { loadSettings, storeSettings } from "./settings";
 import { describe, errorText, I18n, initialLocale, LocalizedError, MESSAGES, storeLocale, type Locale, type Messages, type Params, type Text } from "./i18n";
 import logo from "./logo.png";
 
@@ -122,21 +123,28 @@ function Spinner({ size = 16 }: { size?: number }) {
 export default function App() {
   const [locale, setLocale] = useState<Locale>(initialLocale);
   const t = MESSAGES[locale];
-  const [editingStyle, setEditingStyle] = useState<EditingStyle>("dynamic");
-  const [removeFillers, setRemoveFillers] = useState(true);
-  const [smartZoom, setSmartZoom] = useState(true);
-  const [generateSrt, setGenerateSrt] = useState(true);
-  const [exportFormat, setExportFormat] = useState<ExportFormat>("premiere");
+  const [saved] = useState(loadSettings);
+  const [editingStyle, setEditingStyle] = useState<EditingStyle>(saved.editingStyle);
+  const [removeFillers, setRemoveFillers] = useState(saved.removeFillers);
+  const [smartZoom, setSmartZoom] = useState(saved.smartZoom);
+  const [generateSrt, setGenerateSrt] = useState(saved.generateSrt);
+  const [exportFormat, setExportFormat] = useState<ExportFormat>(saved.exportFormat);
   const [mediaCheck, setMediaCheck] = useState<MediaCheck | null>(null);
   const [inspecting, setInspecting] = useState(false);
-  const [reviewCuts, setReviewCuts] = useState(false);
+  const [reviewCuts, setReviewCuts] = useState(saved.reviewCuts);
 
-  const [pauseSlider, setPauseSlider] = useState(0.45);
-  const [prePad, setPrePad] = useState(0.10);
-  const [postPad, setPostPad] = useState(0.20);
+  const [pauseSlider, setPauseSlider] = useState(saved.pause);
+  const [prePad, setPrePad] = useState(saved.prePad);
+  const [postPad, setPostPad] = useState(saved.postPad);
 
-  const [language, setLanguage] = useState("Italiano");
-  const [modelSize, setModelSize] = useState("base");
+  const [language, setLanguage] = useState(saved.speechLanguage);
+  const [modelSize, setModelSize] = useState(saved.modelSize);
+  useEffect(() => {
+    storeSettings({
+      editingStyle, removeFillers, smartZoom, generateSrt, exportFormat, reviewCuts,
+      pause: pauseSlider, prePad, postPad, speechLanguage: language, modelSize,
+    });
+  }, [editingStyle, removeFillers, smartZoom, generateSrt, exportFormat, reviewCuts, pauseSlider, prePad, postPad, language, modelSize]);
 
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [batchFiles, setBatchFiles] = useState<string[]>([]);
@@ -651,6 +659,14 @@ export default function App() {
     }
   };
 
+  const showLog = async () => {
+    try {
+      await invoke("reveal_log");
+    } catch (err) {
+      setErrorMsg(() => describe(String(err), (t) => t.errors.cannotOpen));
+    }
+  };
+
   const totalSelectedDuration = segments.reduce(
     (acc, seg) => (seg.selected ? acc + (seg.end - seg.start) : acc),
     0,
@@ -699,8 +715,11 @@ export default function App() {
   const restartButton = (
     <button type="button" className="k-btn k-btn-secondario" onClick={restartEngine}>{t.engine.restart}</button>
   );
+  const showLogButton = (
+    <button type="button" className="k-btn k-btn-secondario" onClick={showLog}>{t.engine.showLog}</button>
+  );
   const stoppedAlert = (consequence: string) => engineStopped && (
-    <Alert title={backendError?.(t)} action={restartButton}>{consequence}</Alert>
+    <Alert title={backendError?.(t)} action={<div className="flex flex-none gap-2">{showLogButton}{restartButton}</div>}>{consequence}</Alert>
   );
 
   const multi = batchFiles.length > 1;
@@ -833,6 +852,7 @@ export default function App() {
                   <Icon name="riavvia" size={14} />{t.engine.restart}
                 </button>
                 <p className="t-nota m-0 mt-2">{t.engine.logNote}</p>
+                {showLogButton}
               </div>
             </div>
           )}
@@ -1106,6 +1126,7 @@ export default function App() {
           <Inspector
             locked={appStep === "processing"}
             languagePicker={appStep === "upload"}
+            onShowLog={showLog}
             multi={multi}
             style={editingStyle}
             styleDescription={{ natural: t.inspector.styleNatural, dynamic: t.inspector.styleDynamic, custom: t.inspector.styleCustom }[editingStyle]}
