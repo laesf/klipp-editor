@@ -17,6 +17,8 @@ use tauri_plugin_shell::{
 };
 use uuid::Uuid;
 
+mod legacy_data;
+
 #[derive(Default)]
 struct BackendState {
     connection: Mutex<Option<BackendConnection>>,
@@ -60,7 +62,7 @@ fn restart_backend(app: AppHandle, state: State<'_, BackendState>) -> Result<(),
     if let Some(child) = state.child.lock().map_err(|e| e.to_string())?.take() {
         let _ = child.kill();
     }
-    start_backend(&app);
+    start_backend(&app, &[]);
     match state.failure.lock().map_err(|e| e.to_string())?.clone() {
         Some(failure) => Err(failure),
         None => Ok(()),
@@ -276,6 +278,34 @@ fn backend_command(app: &AppHandle) -> tauri::Result<Command> {
     Ok(app.shell().command(path))
 }
 
+/// Takes over the models and logs of builds with the old identifier, before
+/// the engine or the log touch the new folders. Returns what to log.
+fn adopt_legacy_data(app: &AppHandle) -> Vec<String> {
+    let identifier = &app.config().identifier;
+    let folders = [
+        app.path()
+            .app_local_data_dir()
+            .map(|data| data.join("models")),
+        app.path().app_log_dir(),
+    ];
+    folders
+        .into_iter()
+        .flatten()
+        .filter_map(|new| {
+            let old = legacy_data::legacy_folder(&new, identifier)?;
+            match legacy_data::adopt(&old, &new) {
+                Ok(true) => Some(format!(
+                    "took over {} from {}",
+                    new.display(),
+                    old.display()
+                )),
+                Ok(false) => None,
+                Err(error) => Some(format!("could not take over {}: {error}", old.display())),
+            }
+        })
+        .collect()
+}
+
 fn open_backend_log(app: &AppHandle) -> Option<File> {
     let directory = app.path().app_log_dir().ok()?;
     std::fs::create_dir_all(&directory).ok()?;
@@ -333,9 +363,12 @@ fn spawn_backend(
     Ok((events, child))
 }
 
-fn start_backend(app: &AppHandle) {
+fn start_backend(app: &AppHandle, notes: &[String]) {
     let state = app.state::<BackendState>();
     let mut log = open_backend_log(app);
+    for note in notes {
+        log_backend(&mut log, note);
+    }
     let token = Uuid::new_v4().to_string();
     let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
     if let (Ok(mut connection), Ok(mut failure)) = (state.connection.lock(), state.failure.lock()) {
@@ -404,7 +437,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             app.manage(BackendState::default());
-            start_backend(app.handle());
+            let notes = adopt_legacy_data(app.handle());
+            start_backend(app.handle(), &notes);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

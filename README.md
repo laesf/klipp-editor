@@ -9,7 +9,7 @@ Klipp is a desktop video editor for Windows and macOS. Choose a Natural or Dynam
 - **False starts**: when a phrase of two or more words is said again straight away ("oggi vi parlo di… oggi vi parlo di come"), the first take is cut and the last kept. The first take must open a sentence or clause, and the speaker must stop between the takes (0.3 s of silence on the audio) unless the first one ends on a cut-off word, so a phrase picked up from mid-sentence ("…molto difficile. Molto difficile da…") or repeated on purpose ("uno due tre, uno due tre, via") stays. With sequential decoding (medium below 16 GB of RAM) Whisper often leaves the second take out of the transcript, so the false start is not found and both takes stay in the edit. This was checked with real Whisper on synthetic speech and found no false removals in about 28 minutes of read and formal speech; it has not been measured on creator recordings. It runs with "Rimuovi riempitivi e false partenze".
 - **Transcription** runs on the CPU. tiny, base and small decode four speech chunks at a time; medium does so only on machines with at least 16 GB of RAM, because it then peaks at about 4 GB instead of 2.8 GB. Recordings longer than ten minutes are transcribed in windows split at a quiet moment, which bounds memory (two hours with base peak at 2.7 GB). Measurements are in `benchmarks/asr/README.md`.
 
-Video and audio are processed on the user's computer. The selected Whisper model is downloaded from Hugging Face the first time it is needed, at a pinned revision, and checked against known SHA-256 digests before use. Models are stored in a `models` folder in the app data folder (`~/Library/Application Support/com.klipp.app` on macOS, `%LOCALAPPDATA%\com.klipp.app` on Windows), or in `KLIPP_MODEL_DIR` when the backend runs on its own. The first analysis with each model therefore needs an internet connection; an interrupted download resumes where it stopped, and installed models work offline.
+Video and audio are processed on the user's computer. The selected Whisper model is downloaded from Hugging Face the first time it is needed, at a pinned revision, and checked against known SHA-256 digests before use. Models are stored in a `models` folder in the app data folder (`~/Library/Application Support/com.klipp.desktop` on macOS, `%LOCALAPPDATA%\com.klipp.desktop` on Windows), or in `KLIPP_MODEL_DIR` when the backend runs on its own. The first analysis with each model therefore needs an internet connection; an interrupted download resumes where it stopped, and installed models work offline.
 
 ## Development
 
@@ -55,7 +55,7 @@ npm ci
 npm run tauri dev
 ```
 
-The Rust host starts the Python API for development. A release build bundles a native sidecar, so users do not need Python, Node.js, or Rust installed. The backend output is written to `backend.log` in the app log folder (`~/Library/Logs/com.klipp.app` on macOS, `%LOCALAPPDATA%\com.klipp.app\logs` on Windows).
+The Rust host starts the Python API for development. A release build bundles a native sidecar, so users do not need Python, Node.js, or Rust installed. The backend output is written to `backend.log` in the app log folder (`~/Library/Logs/com.klipp.desktop` on macOS, `%LOCALAPPDATA%\com.klipp.desktop\logs` on Windows).
 
 Run the backend tests with:
 
@@ -161,7 +161,7 @@ CI builds, installs and starts the unsigned Windows installer on every push, and
 5. end `server-backend.exe` in Task Manager during an analysis: the app says the engine stopped; "Riavvia il motore" brings it back and "Riprova quelli non riusciti" finishes the batch;
 6. close Klipp: no `server-backend.exe` stays in Task Manager.
 
-Send `%LOCALAPPDATA%\com.klipp.app\logs\backend.log` with the result: it names the encoder each render used.
+Send `%LOCALAPPDATA%\com.klipp.desktop\logs\backend.log` with the result: it names the encoder each render used.
 
 **Premiere Pro import.** On the machine with Premiere, with the development environment installed, follow the steps at the top of `benchmarks/premiere/roundtrip.py`. In short: `roundtrip.py sources <folder>` writes 14 test sources and their XML; import each XML, export it with Match Sequence Settings into one folder, then `roundtrip.py report <folder> <exports> --output results.json` checks every frame and the audio and lists the missing exports.
 

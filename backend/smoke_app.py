@@ -5,6 +5,7 @@ Run from the repository root with the path of the app's executable:
     python backend/smoke_app.py frontend/src-tauri/target/release/bundle/macos/Klipp.app/Contents/MacOS/klipp
 """
 
+import json
 import os
 from pathlib import Path
 import re
@@ -15,10 +16,11 @@ import time
 import urllib.error
 import urllib.request
 
+IDENTIFIER = json.loads((Path(__file__).resolve().parents[1] / "frontend/src-tauri/tauri.conf.json").read_text())["identifier"]
 LOG = (
-    Path(os.environ.get("LOCALAPPDATA", "")) / "com.klipp.app" / "logs" / "backend.log"
+    Path(os.environ.get("LOCALAPPDATA", "")) / IDENTIFIER / "logs" / "backend.log"
     if os.name == "nt"
-    else Path.home() / "Library" / "Logs" / "com.klipp.app" / "backend.log"
+    else Path.home() / "Library" / "Logs" / IDENTIFIER / "backend.log"
 )
 
 
