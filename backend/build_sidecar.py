@@ -64,6 +64,11 @@ def main() -> int:
         # huggingface_hub imports it only for its own downloads; models.py downloads the models.
         "--exclude-module",
         "hf_xet",
+        # Nothing imports it, but an interpreter whose old setuptools left
+        # pkg_resources folders behind (the GitHub macOS runner) makes it look
+        # importable, and PyInstaller's runtime hook then fails on start.
+        "--exclude-module",
+        "pkg_resources",
         "--add-binary",
         f"{FFMPEG}{os.pathsep}.",
         "--collect-all",
