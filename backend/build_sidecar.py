@@ -69,6 +69,11 @@ def main() -> int:
         # importable, and PyInstaller's runtime hook then fails on start.
         "--exclude-module",
         "pkg_resources",
+        # Line editing for an interactive prompt the engine never shows; with
+        # the python.org interpreter it would bring ncurses, whose notice the
+        # bundle does not carry.
+        "--exclude-module",
+        "readline",
         "--add-binary",
         f"{FFMPEG}{os.pathsep}.",
         "--collect-all",
