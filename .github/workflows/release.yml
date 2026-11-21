@@ -8,6 +8,14 @@ on:
 permissions:
   contents: write
 
+# Releases go to this private repository unless the repository variables
+# RELEASE_OWNER and RELEASE_REPO name another one, such as the public
+# distribution repository; uploading there needs the RELEASE_TOKEN secret,
+# a token with write access to its contents.
+env:
+  RELEASE_OWNER: ${{ vars.RELEASE_OWNER || github.repository_owner }}
+  RELEASE_REPO: ${{ vars.RELEASE_REPO || github.event.repository.name }}
+
 jobs:
   checks:
     uses: ./.github/workflows/ci.yml
@@ -152,7 +160,7 @@ jobs:
       - name: Build installer and create draft release
         uses: tauri-apps/tauri-action@v0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -161,11 +169,14 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           projectPath: frontend
+          owner: ${{ env.RELEASE_OWNER }}
+          repo: ${{ env.RELEASE_REPO }}
           tagName: ${{ github.ref_name }}
           releaseName: "Klipp ${{ github.ref_name }}"
-          releaseBody: "Installers Windows e macOS per Klipp."
+          releaseBody: "Klipp installers for Windows and macOS."
           releaseDraft: true
-          prerelease: false
+          # A tag such as v1.0.0-rc.1 is a prerelease.
+          prerelease: ${{ contains(github.ref_name, '-') }}
           args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
 
       # The LGPL asks for the source of the FFmpeg each installer carries, so
@@ -173,8 +184,8 @@ jobs:
       - name: Attach the FFmpeg source to the release
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           archive="ffmpeg-sources-${{ matrix.target }}.zip"
           python -c "import shutil, sys; shutil.make_archive(sys.argv[1][:-4], 'zip', 'backend/build/ffmpeg-sources')" "$archive"
-          gh release upload "${{ github.ref_name }}" "$archive" --clobber
+          gh release upload "${{ github.ref_name }}" "$archive" --clobber --repo "$RELEASE_OWNER/$RELEASE_REPO"
