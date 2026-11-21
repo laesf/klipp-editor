@@ -2,6 +2,8 @@
 
 Klipp is a desktop video editor for Windows x64 and macOS 14 or later on Apple Silicon. Choose a Natural or Dynamic editing style, or customize the editing controls, then Klipp transcribes the speech locally and exports a Premiere Pro XML sequence or a finished MP4. You can optionally review the proposed cuts of a single video first, and create SRT subtitles. Several videos chosen together are processed one after another and saved into a folder, without replacing existing files. Its automatic edits are based on speech, pauses, and filler words; it does not yet select scenes or shots by visual content.
 
+To install and use the app, see the [user guide](GUIDE.md).
+
 ### How the automatic edit works
 
 - **Pauses** are cut where the transcript has a gap longer than the style's limit, and also where the audio stays below the speech level that long inside the word timestamps: on spontaneous speech Whisper often stretches a word over the pause after it. The padding around each cut is measured on the audio.
