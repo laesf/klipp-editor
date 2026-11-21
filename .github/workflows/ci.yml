@@ -11,8 +11,10 @@ on:
 permissions:
   contents: read
 
+# When release.yml calls this workflow, github.workflow is the caller's name,
+# so a release run on a branch does not cancel that branch's CI or the reverse.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
