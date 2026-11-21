@@ -96,8 +96,9 @@ WINDOWS_CONFIGURE = [
     "--enable-nvenc",
     "--enable-amf",
     "--enable-libvpl",
-    # libvpl is a static library: its own dependencies come from Libs.private.
-    "--pkg-config-flags=--static",
+    # libvpl is static, and its vpl.pc names the Windows libraries it needs
+    # only for MinGW.
+    "--extra-libs=-ladvapi32 -lole32",
     f"--extra-cflags=-I{(DEPS / 'include').as_posix()}",
     f"--extra-ldflags=-LIBPATH:{(DEPS / 'lib').as_posix()}",
 ]
@@ -166,6 +167,8 @@ def build_windows_deps() -> None:
     build = BUILD / "libvpl-build"
     shutil.rmtree(build, ignore_errors=True)
     subprocess.run(["cmake", "-S", str(vpl), "-B", str(build), "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TESTS=OFF",
+                    # FFmpeg's MSVC build links the static C runtime.
+                    "-DUSE_MSVC_STATIC_RUNTIME=ON",
                     "-DBUILD_EXAMPLES=OFF", "-DBUILD_TOOLS=OFF"], check=True)
     subprocess.run(["cmake", "--build", str(build), "--config", "Release", "--parallel"], check=True)
     subprocess.run(["cmake", "--install", str(build), "--config", "Release", "--prefix", str(DEPS)], check=True)
