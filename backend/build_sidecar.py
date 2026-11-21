@@ -56,6 +56,14 @@ def main() -> int:
         # ships the LGPL one from build_ffmpeg.py.
         "--exclude-module",
         "imageio_ffmpeg",
+        # PyAV's sources import cython, but its compiled modules load first.
+        "--exclude-module",
+        "cython",
+        "--exclude-module",
+        "Cython",
+        # huggingface_hub imports it only for its own downloads; models.py downloads the models.
+        "--exclude-module",
+        "hf_xet",
         "--add-binary",
         f"{FFMPEG}{os.pathsep}.",
         "--collect-all",
@@ -89,7 +97,6 @@ def main() -> int:
     shutil.copytree(built, OUTPUT, symlinks=False)
     print(f"Sidecar pronto: {OUTPUT}")
     return build_notices.main()
-    return 0
 
 
 if __name__ == "__main__":
