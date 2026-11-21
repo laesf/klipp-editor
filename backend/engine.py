@@ -1,5 +1,6 @@
 """Speech-aware segment detection for Klipp."""
 
+import contextlib
 import gc
 import re
 from bisect import bisect_left
@@ -12,6 +13,7 @@ from faster_whisper import BatchedInferencePipeline, WhisperModel
 # Private helpers, so faster-whisper stays pinned: before an upgrade,
 # test_decodes_the_same_samples_as_faster_whisper must still pass.
 from faster_whisper.audio import _group_frames, _ignore_invalid_frames, _resample_frames
+import faster_whisper.transcribe as whisper_transcribe
 import numpy as np
 
 SAMPLE_RATE = 16000
@@ -86,6 +88,9 @@ class SemanticVideoEngine:
     _DECODE_OPTIONS = {"beam_size": 5, "word_timestamps": True, "vad_filter": True, "condition_on_previous_text": False}
     # faster-whisper's own threshold for a decoding that repeats itself.
     LOOP_COMPRESSION_RATIO = 2.4
+    # Speech the VAD hears and no word covers for this long was not decoded.
+    LOST_SPEECH = 1.0
+    LOST_SPEECH_MARGIN = 0.1
     TRANSCRIBE_WINDOW = 600.0
     WINDOW_SPLIT_SEARCH = 30.0
 
@@ -164,49 +169,109 @@ class SemanticVideoEngine:
                 for word in raw_segment.words or []
             ]
 
+        def decode_alone(window: np.ndarray, low: float, high: float) -> list:
+            # At temperature 0 so the cuts stay the same from run to run
+            # (Whisper's fallback samples at random). Only if that loops too
+            # are repeated three-token sequences forbidden: that also garbles
+            # phrases said twice, so it is kept to these spans.
+            sequential = cls._get_or_load_model(model_dir, batched=False)
+            span = window[int(low * SAMPLE_RATE) : int(high * SAMPLE_RATE)]
+            for extra in ({}, {"no_repeat_ngram_size": 3}):
+                redone, _ = sequential.transcribe(span, language=language_code, temperature=0.0, **extra, **cls._DECODE_OPTIONS)
+                redone = list(redone)
+                check_cancel()
+                if all(segment.compression_ratio <= cls.LOOP_COMPRESSION_RATIO for segment in redone):
+                    break
+            return [words_of(segment, low) for segment in redone]
+
         transcript = []
         for begin, end in cls._windows(audio):
             window = audio[begin:end]
-            raw_segments, info = model.transcribe(window, language=language_code, **cls._DECODE_OPTIONS, **options)
-            # Every window is in the language detected in the first one.
-            language_code = info.language
-            offset = begin / SAMPLE_RATE
-            # Transcription runs lazily while the generator is consumed, so each
-            # segment is a natural point to report progress and to cancel.
-            found = []
-            for raw_segment in raw_segments:
-                check_cancel()
-                if on_progress is not None and duration > 0:
-                    on_progress(min(1.0, (offset + raw_segment.end) / duration))
-                found.append(raw_segment)
+            with cls._recording_vad() as heard:
+                raw_segments, info = model.transcribe(window, language=language_code, **cls._DECODE_OPTIONS, **options)
+                # Every window is in the language detected in the first one.
+                language_code = info.language
+                offset = begin / SAMPLE_RATE
+                # Transcription runs lazily while the generator is consumed, so each
+                # segment is a natural point to report progress and to cancel.
+                found = []
+                for raw_segment in raw_segments:
+                    check_cancel()
+                    if on_progress is not None and duration > 0:
+                        on_progress(min(1.0, (offset + raw_segment.end) / duration))
+                    found.append(raw_segment)
+            decoded = []
             for index, raw_segment in enumerate(found):
                 if batch_size is None or raw_segment.compression_ratio <= cls.LOOP_COMPRESSION_RATIO:
-                    transcript.append(words_of(raw_segment, offset))
+                    decoded.append(words_of(raw_segment, 0.0))
                     continue
                 # A chunk stuck repeating itself ("— — — ...") loses its words,
                 # and its speech would be cut as silence. It is decoded again
-                # on its own, from the previous segment to the next one, at
-                # temperature 0 so the cuts stay the same from run to run
-                # (Whisper's fallback samples at random). Only if that loops
-                # too are repeated three-token sequences forbidden: that also
-                # garbles phrases said twice, so it is kept to these chunks.
+                # on its own, from the previous segment to the next one.
                 low = found[index - 1].end if index else 0.0
                 high = found[index + 1].start if index + 1 < len(found) else len(window) / SAMPLE_RATE
-                sequential = cls._get_or_load_model(model_dir, batched=False)
-                span = window[int(low * SAMPLE_RATE) : int(high * SAMPLE_RATE)]
-                for extra in ({}, {"no_repeat_ngram_size": 3}):
-                    redone, _ = sequential.transcribe(
-                        span, language=language_code, temperature=0.0, **extra, **cls._DECODE_OPTIONS
-                    )
-                    redone = list(redone)
-                    check_cancel()
-                    if all(segment.compression_ratio <= cls.LOOP_COMPRESSION_RATIO for segment in redone):
-                        break
-                for redone_segment in redone:
-                    check_cancel()
-                    transcript.append(words_of(redone_segment, offset + low))
+                decoded.extend(decode_alone(window, low, high))
+            # The batched decoder decodes each chunk once and can end it early,
+            # so a sentence after a pause in the same chunk was never
+            # transcribed and its speech was cut as silence. (The sequential
+            # one carries on from where it stopped.)
+            if batch_size is not None:
+                regions = cls._speech_regions(window, heard)
+                for low, high in cls._lost_speech(regions, decoded, len(window) / SAMPLE_RATE):
+                    decoded.extend(decode_alone(window, low, high))
+            decoded = [words for words in decoded if words]
+            decoded.sort(key=lambda words: words[0].start)
+            transcript.extend([Word(w.text, offset + w.start, offset + w.end) for w in words] for words in decoded)
         gc.collect()
         return transcript
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _recording_vad():
+        """Keep what faster-whisper's VAD finds while transcribing, instead of
+        running it again (5 s for 10 minutes of audio). The pipeline calls the
+        function by its module-level name; faster-whisper is pinned for this."""
+        original = whisper_transcribe.get_speech_timestamps
+        heard = []
+
+        def recording(audio, *args, **kwargs):
+            regions = original(audio, *args, **kwargs)
+            heard.append((len(audio), regions))
+            return regions
+
+        whisper_transcribe.get_speech_timestamps = recording
+        try:
+            yield heard
+        finally:
+            whisper_transcribe.get_speech_timestamps = original
+
+    @staticmethod
+    def _speech_regions(audio: np.ndarray, heard: list) -> list[tuple[float, float]]:
+        """Where the VAD heard speech in this audio, in seconds."""
+        regions = next((found for length, found in reversed(heard) if length == len(audio)), [])
+        return [(region["start"] / SAMPLE_RATE, region["end"] / SAMPLE_RATE) for region in regions]
+
+    @classmethod
+    def _lost_speech(
+        cls, regions: list[tuple[float, float]], decoded: list[list[Word]], length: float
+    ) -> list[tuple[float, float]]:
+        """Spans of speech no word covers, widened by a margin up to the words around them."""
+        words = sorted((word.start, word.end) for segment in decoded for word in segment)
+        spans = []
+        for start, end in regions:
+            cursor = start
+            for word_start, word_end in [*words, (end, end)]:
+                if word_end <= cursor:
+                    continue
+                gap_end = min(word_start, end)
+                if gap_end - cursor >= cls.LOST_SPEECH:
+                    before = max([0.0, *(e for s, e in words if e <= cursor)])
+                    after = min([length, *(s for s, e in words if s >= gap_end)])
+                    spans.append((max(before, cursor - cls.LOST_SPEECH_MARGIN), min(after, gap_end + cls.LOST_SPEECH_MARGIN)))
+                cursor = max(cursor, word_end)
+                if cursor >= end:
+                    break
+        return spans
 
     @classmethod
     def plan_cuts(

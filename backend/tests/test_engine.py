@@ -1,3 +1,4 @@
+import inspect
 import subprocess
 
 import faster_whisper
@@ -350,6 +351,42 @@ def test_decodes_again_a_batched_chunk_stuck_in_a_loop(monkeypatch, silence, seq
     assert [call.get("no_repeat_ngram_size") for call in calls] == ([None, 3] if forbids_repeats else [None])
 
 
+def test_decodes_again_speech_that_no_word_covers(monkeypatch, silence):
+    from conftest import FakeWhisperModel
+
+    # The batched decoder ends the chunk after the first sentence, so the
+    # one said after the pause is never decoded and would be cut as silence.
+    batched = FakeWhisperModel([[("Oggi", 0.5, 2.0), ("parlo", 2.0, 4.0), ("tempo.", 4.0, 5.8)]])
+    sequential = FakeWhisperModel([[("Uno", 0.2, 0.5), ("via.", 0.5, 2.2)]])
+    models = {True: batched, False: sequential}
+    monkeypatch.setattr(SemanticVideoEngine, "_get_or_load_model", classmethod(lambda cls, model_dir, batched: models[batched]))
+    monkeypatch.setattr(SemanticVideoEngine, "_speech_regions", staticmethod(lambda audio, heard: [(0.4, 6.0), (6.1, 6.6), (8.2, 10.6)]))
+
+    result = SemanticVideoEngine.transcribe(silence, "model", batch_size=4)
+
+    # Only the uncovered region goes back, with a little margin, on its own and at temperature 0.
+    assert sequential.calls == 1
+    assert sequential.options["temperature"] == 0.0 and "batch_size" not in sequential.options
+    assert result == [
+        [Word(" Oggi", 0.5, 2.0), Word(" parlo", 2.0, 4.0), Word(" tempo.", 4.0, 5.8)],
+        [Word(" Uno", pytest.approx(8.3), pytest.approx(8.6)), Word(" via.", pytest.approx(8.6), pytest.approx(10.3))],
+    ]
+
+
+def test_leaves_alone_speech_the_words_cover(monkeypatch, silence):
+    from conftest import FakeWhisperModel
+
+    batched = FakeWhisperModel([[("Oggi", 0.5, 2.0), ("parlo", 2.0, 4.0), ("tempo.", 4.0, 5.8)], [("Uno", 8.3, 8.6), ("via.", 8.6, 10.3)]])
+    sequential = FakeWhisperModel([])
+    models = {True: batched, False: sequential}
+    monkeypatch.setattr(SemanticVideoEngine, "_get_or_load_model", classmethod(lambda cls, model_dir, batched: models[batched]))
+    monkeypatch.setattr(SemanticVideoEngine, "_speech_regions", staticmethod(lambda audio, heard: [(0.4, 6.0), (8.2, 10.6)]))
+
+    SemanticVideoEngine.transcribe(silence, "model", batch_size=4)
+
+    assert sequential.calls == 0
+
+
 def test_transcribe_reports_progress_through_the_audio(transcript, silence):
     transcript([[("Uno", 1.0, 2.5)], [("Due", 4.0, 5.0)], [("Tre", 9.0, 10.0)]])
     progress = []
@@ -389,3 +426,16 @@ def test_decodes_the_same_samples_as_faster_whisper(tmp_path):
     assert ours.dtype == theirs.dtype == np.float32
     assert len(ours) == pytest.approx(25 * SAMPLE_RATE, rel=0.01)
     np.testing.assert_array_equal(ours, theirs)
+
+
+def test_hears_the_vad_the_batched_pipeline_runs():
+    # _recording_vad replaces faster-whisper's module-level function, so an
+    # upgrade that imports it differently would silently disable the check
+    # for speech the batched decoder dropped.
+    assert "get_speech_timestamps(audio, vad_parameters)" in inspect.getsource(faster_whisper.BatchedInferencePipeline.transcribe)
+    with SemanticVideoEngine._recording_vad() as heard:
+        import faster_whisper.transcribe as module
+
+        module.get_speech_timestamps(np.zeros(SAMPLE_RATE, dtype=np.float32), faster_whisper.vad.VadOptions())
+    assert heard == [(SAMPLE_RATE, [])]
+    assert module.get_speech_timestamps is faster_whisper.vad.get_speech_timestamps
