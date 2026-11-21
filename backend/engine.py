@@ -281,7 +281,14 @@ class SemanticVideoEngine:
             for index, (low, high) in enumerate(spans):
                 if start - margin < high and end + margin > low:
                     spans[index] = (min(low, max(0.0, start - margin)), max(high, min(length, end + margin)))
-        return spans
+        # Overlapping spans would transcribe the same words twice.
+        merged: list[tuple[float, float]] = []
+        for low, high in sorted(spans):
+            if merged and low <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], high))
+            else:
+                merged.append((low, high))
+        return merged
 
     @classmethod
     def plan_cuts(

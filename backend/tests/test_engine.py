@@ -395,6 +395,26 @@ def test_decodes_again_speech_the_vad_split_in_two(monkeypatch, silence):
     assert result[1][-1] == Word(" via.", pytest.approx(8.6), pytest.approx(9.2))
 
 
+def test_decodes_overlapping_lost_spans_once(monkeypatch, silence):
+    from conftest import FakeWhisperModel
+
+    # Lost speech on both sides of the boundary between two regions: widened
+    # by their margins the two spans overlap, and decoding both would
+    # transcribe the words at the boundary twice.
+    batched = FakeWhisperModel([[("Oggi", 0.5, 2.0)]])
+    sequential = FakeWhisperModel([[("Uno", 0.2, 0.6)]])
+    models = {True: batched, False: sequential}
+    monkeypatch.setattr(SemanticVideoEngine, "_get_or_load_model", classmethod(lambda cls, model_dir, batched: models[batched]))
+    monkeypatch.setattr(SemanticVideoEngine, "_speech_regions", staticmethod(lambda audio, heard: [(0.4, 2.1), (3.0, 5.0), (5.0, 7.0)]))
+    spans = []
+    original = sequential.transcribe
+    sequential.transcribe = lambda audio, **options: spans.append(len(audio) / SAMPLE_RATE) or original(audio, **options)
+
+    SemanticVideoEngine.transcribe(silence, "model", batch_size=4)
+
+    assert spans == [pytest.approx(4.2)]
+
+
 def test_leaves_alone_speech_the_words_cover(monkeypatch, silence):
     from conftest import FakeWhisperModel
 
