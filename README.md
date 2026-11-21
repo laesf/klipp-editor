@@ -125,6 +125,8 @@ shasum -a 256 app-icon.png app-icon-windows.png src/logo.png $(find src-tauri/ic
 
 Pushing a `v*` tag builds a Windows x64 installer and a macOS Apple Silicon DMG. Intel Macs are not supported: onnxruntime, which faster-whisper needs for voice detection, publishes no macOS x86_64 build after 1.23.2. GitHub creates a draft release for review. The workflow requires signing credentials and stops if they are missing; unsigned desktop installers are not suitable for a public release.
 
+To check the pipeline without signing or publishing anything, run the workflow by hand (Actions › Build Klipp desktop installers › Run workflow, or `gh workflow run release.yml --ref <branch>`). It runs the same checks and builds, installs the Windows installer and opens the DMG and starts the app from each, and keeps the installers and the FFmpeg source as `dry-run-<target>` artifacts for seven days. A tagged release runs the same install and start check right after uploading to the draft, so a failed check marks the run red before the draft is published. A dry run does not check `bundle.publisher` and `bundle.copyright`; a tag fails while either is missing.
+
 The draft release is created in this repository. To create it in another one, such as a public distribution repository, set the repository variables `RELEASE_OWNER` and `RELEASE_REPO` and the secret `RELEASE_TOKEN`, a token with write access to that repository's contents. A tag with a hyphen, such as `v1.0.0-rc.1`, makes a prerelease.
 
 Configure these GitHub Actions secrets:
