@@ -97,9 +97,10 @@ WINDOWS_CONFIGURE = [
     "--enable-amf",
     "--enable-libvpl",
     # libvpl is static, and its vpl.pc names the Windows libraries it needs
-    # only for MinGW.
-    "--extra-libs=-ladvapi32 -lole32",
-    f"--extra-cflags=-I{(DEPS / 'include').as_posix()}",
+    # only for MinGW. configure hands these to link.exe untranslated.
+    "--extra-libs=advapi32.lib ole32.lib",
+    # The DLL C runtime, like libvpl, PyAV and Python itself.
+    f"--extra-cflags=-MD -I{(DEPS / 'include').as_posix()}",
     f"--extra-ldflags=-LIBPATH:{(DEPS / 'lib').as_posix()}",
 ]
 
@@ -167,8 +168,6 @@ def build_windows_deps() -> None:
     build = BUILD / "libvpl-build"
     shutil.rmtree(build, ignore_errors=True)
     subprocess.run(["cmake", "-S", str(vpl), "-B", str(build), "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TESTS=OFF",
-                    # FFmpeg's MSVC build links the static C runtime.
-                    "-DUSE_MSVC_STATIC_RUNTIME=ON",
                     "-DBUILD_EXAMPLES=OFF", "-DBUILD_TOOLS=OFF"], check=True)
     subprocess.run(["cmake", "--build", str(build), "--config", "Release", "--parallel"], check=True)
     subprocess.run(["cmake", "--install", str(build), "--config", "Release", "--prefix", str(DEPS)], check=True)
