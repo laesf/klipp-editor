@@ -130,7 +130,7 @@ export default function Inspector(props: Props) {
 
         <div className="k-sezione">
           <span className="t-sezione">{ti.workflow}</span>
-          <Option icon="riempitivi" label={ti.removeFillers} on={props.removeFillers} onChange={props.onRemoveFillers} />
+          <Option icon="riempitivi" label={ti.removeFillers} note={ti.removeFillersNote} on={props.removeFillers} onChange={props.onRemoveFillers} />
           {/* The MP4 is the only output Klipp renders, so only it can carry the zoom. */}
           {props.format === "mp4" && (
             <Option icon="zoom" label={ti.smartZoom} on={props.smartZoom} onChange={props.onSmartZoom} />
