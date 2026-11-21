@@ -95,8 +95,9 @@ WINDOWS_CONFIGURE = [
     "--enable-ffnvcodec",
     "--enable-nvenc",
     "--enable-amf",
-    # AMD's screen capture source includes a C++-only AMF header from C.
-    "--disable-filter=amf_capture",
+    # Screen capture sources Klipp does not use: AMD's includes a C++-only AMF
+    # header from C, and the WinRT one is C++ built on the static runtime.
+    "--disable-filter=amf_capture,gfxcapture",
     "--enable-libvpl",
     # libvpl is static, and its vpl.pc names the Windows libraries it needs
     # only for MinGW. configure hands these to link.exe untranslated.
