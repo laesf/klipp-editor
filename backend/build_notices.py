@@ -9,11 +9,15 @@ What is shipped is read from the build itself, not from a list kept by hand:
 - the npm packages bundled into the interface, and code copied into it
   (the Lucide icon paths);
 - the LGPL FFmpeg from build_ffmpeg.py, whose license and source differ
-  between macOS (LGPL 2.1) and Windows (LGPL 3).
+  between macOS (LGPL 2.1) and Windows (LGPL 3);
+- what the packages carry without a license of its own: the Silero VAD model
+  in faster-whisper and, on Windows, Intel's OpenMP runtime in ctranslate2
+  (texts in backend/licenses), and the Whisper models downloaded at first use.
 
 Run by build_sidecar.py; the output goes to frontend/src-tauri/binaries/licenses.
 """
 
+import hashlib
 import importlib.metadata
 import json
 from pathlib import Path
@@ -27,6 +31,11 @@ from packaging.requirements import Requirement
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "frontend" / "src-tauri" / "binaries" / "licenses"
 FFMPEG = ROOT / "backend" / "build" / "ffmpeg"
+LICENSES = ROOT / "backend" / "licenses"
+# libiomp5md.dll in the ctranslate2 4.8.3 Windows wheel is the one in
+# intel-openmp 2025.3.0, whose license and third-party notices are in
+# backend/licenses. Another DLL needs its own notices checked.
+INTEL_OPENMP_SHA256 = "982233366b0afcda1e0f55a0b134097e35b779613f54ddb69e685e6cd06b755f"
 LICENSE_FILE = re.compile(r"^(LICEN[CS]E|COPYING|NOTICE|COPYRIGHT|AUTHORS)", re.IGNORECASE)
 DEVELOPMENT_ONLY = {"imageio-ffmpeg"}
 
@@ -132,6 +141,34 @@ def vendored_code() -> list[dict]:
              "texts": [(license_path.name, license_path.read_text(encoding="utf-8"))]}]
 
 
+def _texts(*names: str) -> list[tuple[str, str]]:
+    return [(name, (LICENSES / name).read_text(encoding="utf-8")) for name in names]
+
+
+def bundled_without_notice() -> list[dict]:
+    """Code and models inside Python packages whose own license does not cover them."""
+    components = [{"name": "Silero VAD", "version": "v6 (faster_whisper/assets/silero_vad_v6.onnx)", "license": "MIT",
+                   "texts": _texts("silero-vad-LICENSE.txt")}]
+    for file in importlib.metadata.distribution("ctranslate2").files or []:
+        if file.name.lower() == "libiomp5md.dll":
+            digest = hashlib.sha256(file.locate().read_bytes()).hexdigest()
+            if digest != INTEL_OPENMP_SHA256:
+                raise SystemExit(f"libiomp5md.dll in ctranslate2 is not the one whose notices are known ({digest}).")
+            components.append({
+                "name": "Intel OpenMP Runtime Library", "version": "5.0.20250910 (intel-openmp 2025.3.0, libiomp5md.dll in ctranslate2)",
+                "license": "Intel End User License Agreement for Developer Tools",
+                "texts": _texts("intel-openmp-LICENSE.txt", "intel-openmp-third-party-programs.txt"),
+            })
+    return components
+
+
+def downloaded_models() -> list[dict]:
+    """Not in the bundle: downloaded from Hugging Face the first time each is used."""
+    return [{"name": "Whisper speech models (Systran/faster-whisper-tiny, -base, -small, -medium)",
+             "version": "OpenAI Whisper weights converted to CTranslate2 by SYSTRAN", "license": "MIT",
+             "texts": _texts("whisper-LICENSE.txt")}]
+
+
 def section(title: str, components: list[dict]) -> str:
     lines = [f"{'=' * 78}\n{title}\n{'=' * 78}\n"]
     for component in components:
@@ -219,16 +256,18 @@ def main() -> int:
     for old in OUTPUT.iterdir():
         old.unlink()
     (OUTPUT / "FFMPEG.txt").write_text(ffmpeg_notice.read_text(encoding="utf-8"), encoding="utf-8")
-    python, rust, npm = [python_runtime(), *python_packages()], rust_crates(), npm_packages()
+    extra = bundled_without_notice()
+    python, rust, npm = [python_runtime(), *python_packages(), *extra], rust_crates(), npm_packages()
     notices = "\n".join([
         "Klipp includes the following third-party software. FFmpeg, under the LGPL, is described in FFMPEG.txt.\n",
         section("Python runtime and packages (video engine)", python),
         section("Rust crates (desktop application)", rust),
         section("JavaScript packages (interface)", npm + vendored_code()),
+        section("Speech models (downloaded at first use)", downloaded_models()),
         standard_texts(python + rust + npm),
     ])
     (OUTPUT / "THIRD-PARTY-NOTICES.txt").write_text(notices, encoding="utf-8")
-    print(f"Avvisi pronti: {OUTPUT}")
+    print(f"Avvisi pronti: {OUTPUT} (con {', '.join(component['name'] for component in extra)})")
     return 0
 
 
