@@ -217,7 +217,8 @@ jobs:
           hdiutil verify "$dmg"
           mount=$(mktemp -d)
           hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
-          app_copy=$(mktemp -d)
+          # Tauri refuses to start from a path with a symlink, and /var is one.
+          app_copy=$(cd "$(mktemp -d)" && pwd -P)
           ditto "$mount/Klipp.app" "$app_copy/Klipp.app"
           hdiutil detach "$mount"
           python backend/smoke_app.py "$app_copy/Klipp.app/Contents/MacOS/klipp"
