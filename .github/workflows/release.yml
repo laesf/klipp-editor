@@ -61,7 +61,7 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Install Python build and test dependencies
-        run: python -m pip install -r backend/requirements-dev.txt
+        run: python -m pip install --require-hashes -r backend/requirements-lock.txt
 
       # FFmpeg's x86 assembly needs NASM; Apple Silicon and Windows do not.
       - name: Install NASM

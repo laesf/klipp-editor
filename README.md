@@ -20,7 +20,7 @@ Install the backend dependencies in a virtual environment at the repository root
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r backend/requirements-dev.txt
+python -m pip install --require-hashes -r backend/requirements-lock.txt
 ```
 
 On Windows PowerShell:
@@ -28,8 +28,10 @@ On Windows PowerShell:
 ```powershell
 py -3.11 -m venv .venv
 .venv\Scripts\Activate.ps1
-python -m pip install -r backend/requirements-dev.txt
+python -m pip install --require-hashes -r backend/requirements-lock.txt
 ```
+
+`backend/requirements-lock.txt` pins every package the backend, its build and its tests install, transitive ones included, with their hashes for Windows and macOS; CI and release builds install from it. The `requirements*.txt` files list the direct requirements. After changing one, regenerate the lock with the `uv pip compile` command at its top; the backend tests fail while the two disagree.
 
 In development the Rust host runs the API with the Python of this environment: `.venv/bin/python` on macOS, `.venv\Scripts\python.exe` on Windows. The API binds a free loopback port itself and prints it as `KLIPP_PORT=<port>` for the host; set `KLIPP_PORT` to choose the port when running `backend/server.py` or the sidecar on its own.
 
