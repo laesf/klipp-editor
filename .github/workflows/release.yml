@@ -97,9 +97,6 @@ jobs:
           path: backend/build/ffmpeg
           key: ffmpeg-windows-${{ hashFiles('backend/build_ffmpeg.py') }}
 
-      - uses: ilammy/msvc-dev-cmd@v1
-        if: runner.os == 'Windows'
-
       - name: Build the LGPL FFmpeg and PyAV
         run: python backend/build_ffmpeg.py
 

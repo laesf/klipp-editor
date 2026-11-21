@@ -37,7 +37,7 @@ python -m pip install --require-hashes -r backend/requirements-lock.txt
 
 In development the Rust host runs the API with the Python of this environment: `.venv/bin/python` on macOS, `.venv\Scripts\python.exe` on Windows. The API binds a free loopback port itself and prints it as `KLIPP_PORT=<port>` for the host; set `KLIPP_PORT` to choose the port when running `backend/server.py` or the sidecar on its own.
 
-The app ships an LGPL build of FFmpeg instead of the GPL builds that come with PyAV and imageio-ffmpeg on PyPI. Build it once per environment: it compiles FFmpeg 8.1.3 (on Windows with MSVC from a Developer PowerShell, with CMake and MSYS2's `make nasm pkgconf diffutils`; about 25 minutes on a CI runner, reused while `build_ffmpeg.py` is unchanged), then compiles PyAV against it and installs it into the active environment:
+The app ships an LGPL build of FFmpeg instead of the GPL builds that come with PyAV and imageio-ffmpeg on PyPI. Build it once per environment: it compiles FFmpeg 8.1.3 (on Windows with Visual Studio's C++ tools, CMake and MSYS2's `make nasm pkgconf diffutils`; about 25 minutes on a CI runner, reused while `build_ffmpeg.py` is unchanged), then compiles PyAV against it and installs it into the active environment:
 
 ```sh
 python backend/build_ffmpeg.py

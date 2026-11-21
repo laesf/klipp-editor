@@ -8,7 +8,7 @@ link GPL encoders, so the sidecar uses this build instead:
 - Windows: the same tarball compiled with MSVC, also LGPL 2.1 and without
   codec libraries. Media Foundation encodes, and NVENC, AMF and QSV use the
   GPU through NVIDIA's and AMD's headers and Intel's libvpl (MIT, linked
-  statically). It needs the MSVC tools on PATH (a Developer PowerShell),
+  statically). It needs Visual Studio with the C++ tools (found with vswhere),
   CMake, and MSYS2 with make, nasm, pkgconf and diffutils.
 
 PyAV is then compiled against that FFmpeg and installed into the running
@@ -142,12 +142,32 @@ def build_ffmpeg_macos() -> None:
     subprocess.run(["make", "install"], cwd=source, env=env, check=True)
 
 
+def msvc_environment() -> dict[str, str]:
+    """The environment of vcvars64.bat, loaded here so that it stays out of the
+    rest of a CI job (with it, cargo in Git Bash picks Git's link.exe)."""
+    if shutil.which("cl"):
+        return dict(os.environ)
+    vswhere = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
+    install = subprocess.run(
+        [str(vswhere), "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+         "-property", "installationPath"], capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    if not install:
+        raise SystemExit("Serve Visual Studio con gli strumenti C++ (MSVC).")
+    vcvars = Path(install) / "VC" / "Auxiliary" / "Build" / "vcvars64.bat"
+    variables = subprocess.run(f'cmd /s /c ""{vcvars}" >nul && set"', capture_output=True, text=True, check=True).stdout
+    # cmd prints "Path"; os.environ on Windows uses upper-case names.
+    return {name.upper(): value for name, value in (line.split("=", 1) for line in variables.splitlines() if "=" in line)}
+
+
 def msys(command: str, cwd: Path) -> None:
     """Run a shell command in MSYS2 with the MSVC tools first on PATH (MSYS2's link.exe is another program)."""
-    cl = shutil.which("cl")
-    if cl is None or not MSYS_BASH.is_file():
-        raise SystemExit("Servono gli strumenti MSVC nel PATH (Developer PowerShell) e MSYS2 in C:\\msys64.")
-    env = {**os.environ, "MSYS2_PATH_TYPE": "inherit", "CHERE_INVOKING": "1"}
+    if not MSYS_BASH.is_file():
+        raise SystemExit("Serve MSYS2 in C:\\msys64 (o in MSYS2_ROOT).")
+    env = {**msvc_environment(), "MSYS2_PATH_TYPE": "inherit", "CHERE_INVOKING": "1"}
+    cl = shutil.which("cl", path=env["PATH"])
+    if cl is None:
+        raise SystemExit("vcvars64.bat non ha messo cl.exe nel PATH.")
     msvc = Path(cl).parent.as_posix()
     pkgconfig = (DEPS / "lib" / "pkgconfig").as_posix()
     subprocess.run(

@@ -47,8 +47,6 @@ jobs:
           path: backend/build/ffmpeg
           key: ffmpeg-windows-${{ hashFiles('backend/build_ffmpeg.py') }}
 
-      - uses: ilammy/msvc-dev-cmd@v1
-
       # Replaces PyPI's PyAV with one built on the LGPL FFmpeg the app ships,
       # so the tests and the sidecar use the same libraries.
       - name: Build the LGPL FFmpeg and PyAV
