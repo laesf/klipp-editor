@@ -79,10 +79,18 @@ jobs:
       - name: Install Python build and test dependencies
         run: python -m pip install --require-hashes -r backend/requirements-lock.txt
 
-      # FFmpeg's x86 assembly needs NASM; Apple Silicon and Windows do not.
+      # FFmpeg's x86 assembly needs NASM; Apple Silicon does not.
       - name: Install NASM
         if: runner.os == 'macOS' && runner.arch == 'X64'
         run: brew install nasm
+
+      # FFmpeg is compiled with MSVC from MSYS2's shell, make and NASM.
+      - name: Install the FFmpeg build tools
+        if: runner.os == 'Windows'
+        run: C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed make nasm pkgconf diffutils
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
 
       - name: Build the LGPL FFmpeg and PyAV
         run: python backend/build_ffmpeg.py

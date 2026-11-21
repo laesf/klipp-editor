@@ -5,8 +5,11 @@ link GPL encoders, so the sidecar uses this build instead:
 
 - macOS: FFmpeg compiled from the release tarball, without --enable-gpl or
   any external codec library, so it stays LGPL 2.1. VideoToolbox encodes.
-- Windows: BtbN's LGPL shared build of the same release (LGPL 3, with
-  NVENC, AMF, QSV and Media Foundation encoders).
+- Windows: the same tarball compiled with MSVC, also LGPL 2.1 and without
+  codec libraries. Media Foundation encodes, and NVENC, AMF and QSV use the
+  GPU through NVIDIA's and AMD's headers and Intel's libvpl (MIT, linked
+  statically). It needs the MSVC tools on PATH (a Developer PowerShell),
+  CMake, and MSYS2 with make, nasm, pkgconf and diffutils.
 
 PyAV is then compiled against that FFmpeg and installed into the running
 interpreter, replacing the PyPI wheel. It needs Cython and setuptools
@@ -35,30 +38,28 @@ FFMPEG_SOURCE = (
     "https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz",
     "7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3",
 )
-# BtbN keeps dated releases for months, not forever: when this one is gone,
-# pin a newer n8.1 build and its digest.
-FFMPEG_WINDOWS = (
-    "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-17-12-40/"
-    "ffmpeg-n8.1.3-35-gf1acb0a266-win64-lgpl-shared-8.1.zip",
-    "52e288515dfa02709336f541ff17edf1f59be38b3e714bd1861fcfd06c09c6e5",
+# Header-only SDKs and Intel's dispatcher for the Windows GPU encoders.
+NV_CODEC_HEADERS = (
+    "https://github.com/FFmpeg/nv-codec-headers/releases/download/n12.2.72.0/nv-codec-headers-12.2.72.0.tar.gz",
+    "c295a2ba8a06434d4bdc5c2208f8a825285210d71d91d572329b2c51fd0d4d03",
 )
-# The source of that build, for the LGPL: FFmpeg at the commit BtbN built,
-# and BtbN's scripts at the release, which pin every library linked in.
-FFMPEG_WINDOWS_SOURCE = (
-    "https://github.com/FFmpeg/FFmpeg/archive/f1acb0a2666c78d92688f4c3d2803a132f5590f6.tar.gz",
-    "3d9e59cb878618b9a334d2ce752fa6d9c6896bff39947bc3c3d299e63088f68d",
+AMF_HEADERS = (
+    "https://github.com/GPUOpen-LibrariesAndSDKs/AMF/releases/download/v1.4.36/AMF-headers-v1.4.36.tar.gz",
+    "ec07ee21b820a73f5bae224e92fd3c492f52732d4885f0637f48189afdd87564",
 )
-FFMPEG_WINDOWS_SCRIPTS = (
-    "https://github.com/BtbN/FFmpeg-Builds/archive/c9fe5114060e507409f7ee07edfd82efaf25d767.tar.gz",
-    "fb708487f587ffbf6c80c8d34fe0f96f7da8a1f88b8b6b5d1b27d91715fa2595",
+LIBVPL_SOURCE = (
+    "https://github.com/intel/libvpl/archive/refs/tags/v2.15.0.tar.gz",
+    "7218c3b8206b123204c3827ce0cf7c008d5c693c1f58ab461958d05fe6f847b3",
 )
+DEPS = BUILD / "ffmpeg-deps"
+MSYS_BASH = Path(os.environ.get("MSYS2_ROOT", r"C:\msys64")) / "usr" / "bin" / "bash.exe"
 SOURCES = BUILD / "ffmpeg-sources"
 PYAV_SOURCE = (
     "https://files.pythonhosted.org/packages/8d/f4/f22114d30d3435e38c6af2b4870f37b864403dca6ae7af747a289ce0a18e/"
     "av-18.1.0.tar.gz",
     "47bfc286e1bc9de7ab4681fc2b575cd2460a66919d31ffe1bd5aa54fae531a28",
 )
-MACOS_CONFIGURE = [
+COMMON_CONFIGURE = [
     "--enable-shared",
     "--disable-static",
     "--disable-doc",
@@ -69,6 +70,9 @@ MACOS_CONFIGURE = [
     "--disable-network",
     "--disable-ffplay",
     "--disable-ffprobe",
+]
+MACOS_CONFIGURE = [
+    *COMMON_CONFIGURE,
     "--enable-videotoolbox",
     "--enable-audiotoolbox",
     "--enable-zlib",
@@ -78,6 +82,24 @@ MACOS_CONFIGURE = [
     # Lets PyInstaller rewrite the library paths when it bundles them.
     "--extra-ldflags=-Wl,-headerpad_max_install_names -mmacosx-version-min=11.0",
     "--extra-ldexeflags=-Wl,-rpath,@executable_path/../lib",
+]
+WINDOWS_CONFIGURE = [
+    *COMMON_CONFIGURE,
+    "--toolchain=msvc",
+    # Run from MSYS2, whose host name configure rejects as a target.
+    "--target-os=win64",
+    "--arch=x86_64",
+    "--enable-mediafoundation",
+    "--enable-d3d11va",
+    "--enable-dxva2",
+    "--enable-ffnvcodec",
+    "--enable-nvenc",
+    "--enable-amf",
+    "--enable-libvpl",
+    # libvpl is a static library: its own dependencies come from Libs.private.
+    "--pkg-config-flags=--static",
+    f"--extra-cflags=-I{(DEPS / 'include').as_posix()}",
+    f"--extra-ldflags=-LIBPATH:{(DEPS / 'lib').as_posix()}",
 ]
 
 
@@ -115,9 +137,46 @@ def build_ffmpeg_macos() -> None:
     subprocess.run(["make", "install"], cwd=source, env=env, check=True)
 
 
-def install_ffmpeg_windows() -> None:
+def msys(command: str, cwd: Path) -> None:
+    """Run a shell command in MSYS2 with the MSVC tools first on PATH (MSYS2's link.exe is another program)."""
+    cl = shutil.which("cl")
+    if cl is None or not MSYS_BASH.is_file():
+        raise SystemExit("Servono gli strumenti MSVC nel PATH (Developer PowerShell) e MSYS2 in C:\\msys64.")
+    env = {**os.environ, "MSYS2_PATH_TYPE": "inherit", "CHERE_INVOKING": "1"}
+    msvc = Path(cl).parent.as_posix()
+    pkgconfig = (DEPS / "lib" / "pkgconfig").as_posix()
+    subprocess.run(
+        [str(MSYS_BASH), "-lc", f'export PATH="$(cygpath -u "{msvc}"):$PATH" PKG_CONFIG_PATH="$(cygpath -u "{pkgconfig}")"; {command}'],
+        cwd=cwd, env=env, check=True,
+    )
+
+
+def build_windows_deps() -> None:
+    shutil.rmtree(DEPS, ignore_errors=True)
+    (DEPS / "include").mkdir(parents=True)
+    (DEPS / "lib" / "pkgconfig").mkdir(parents=True)
+    nvidia = unpack(download(*NV_CODEC_HEADERS), BUILD / "nv-codec-headers")
+    shutil.copytree(nvidia / "include" / "ffnvcodec", DEPS / "include" / "ffnvcodec")
+    (DEPS / "lib" / "pkgconfig" / "ffnvcodec.pc").write_text(
+        (nvidia / "ffnvcodec.pc.in").read_text(encoding="utf-8").replace("@@PREFIX@@", DEPS.as_posix()), encoding="utf-8"
+    )
+    amd = unpack(download(*AMF_HEADERS), BUILD / "amf-headers")
+    shutil.copytree(amd / "AMF", DEPS / "include" / "AMF")
+    vpl = unpack(download(*LIBVPL_SOURCE), BUILD / "libvpl-source")
+    build = BUILD / "libvpl-build"
+    shutil.rmtree(build, ignore_errors=True)
+    subprocess.run(["cmake", "-S", str(vpl), "-B", str(build), "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TESTS=OFF",
+                    "-DBUILD_EXAMPLES=OFF", "-DBUILD_TOOLS=OFF"], check=True)
+    subprocess.run(["cmake", "--build", str(build), "--config", "Release", "--parallel"], check=True)
+    subprocess.run(["cmake", "--install", str(build), "--config", "Release", "--prefix", str(DEPS)], check=True)
+
+
+def build_ffmpeg_windows() -> None:
+    build_windows_deps()
+    source = unpack(download(*FFMPEG_SOURCE), BUILD / "ffmpeg-source")
     shutil.rmtree(PREFIX, ignore_errors=True)
-    shutil.move(unpack(download(*FFMPEG_WINDOWS), BUILD / "ffmpeg-windows"), PREFIX)
+    configure = " ".join(f"'{option}'" for option in WINDOWS_CONFIGURE)
+    msys(f'./configure --prefix="$(cygpath -u \'{PREFIX}\')" {configure} && make -j{os.cpu_count()} && make install', source)
 
 
 def build_pyav() -> None:
@@ -149,47 +208,61 @@ def build_pyav() -> None:
     )
 
 
-def license_texts(archive: Path, names: list[str]) -> str:
+def member_text(archive: Path, suffix: str) -> str:
     with tarfile.open(archive) as bundle:
-        members = {Path(member.name).name: member for member in bundle.getmembers() if member.isfile()}
-        return "\n\n".join(bundle.extractfile(members[name]).read().decode() for name in names)
+        (member,) = [member for member in bundle.getmembers() if member.isfile() and member.name.endswith(suffix)]
+        return bundle.extractfile(member).read().decode("utf-8")
+
+
+def leading_comment(source: str) -> str:
+    """The license comment at the top of a C header, either style."""
+    if source.lstrip().startswith("/*"):
+        return source[: source.index("*/") + 2].strip()
+    lines = []
+    for line in source.splitlines():
+        if not line.startswith("//"):
+            break
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def write_notice_and_sources(configuration: str) -> None:
     """Write the FFmpeg notice shipped with the app and the source archive of each release."""
     shutil.rmtree(SOURCES, ignore_errors=True)
     SOURCES.mkdir(parents=True)
-    pyav = download(*PYAV_SOURCE)
-    if sys.platform == "darwin":
-        source = download(*FFMPEG_SOURCE)
-        archives = [source, pyav]
-        version, license_name = "8.1.3", "GNU Lesser General Public License, version 2.1 or later"
-        texts = license_texts(source, ["COPYING.LGPLv2.1"])
-        origin = f"{FFMPEG_SOURCE[0]} (SHA-256 {FFMPEG_SOURCE[1]}), compiled by build_ffmpeg.py without changes."
-    else:
-        source = download(*FFMPEG_WINDOWS_SOURCE)
-        archives = [source, download(*FFMPEG_WINDOWS_SCRIPTS), download(*FFMPEG_WINDOWS), pyav]
-        version = "8.1.3 (commit f1acb0a266)"
-        license_name = "GNU Lesser General Public License, version 3 or later"
-        # The LGPL 3 is a set of additional permissions on top of the GPL 3.
-        texts = license_texts(source, ["COPYING.LGPLv3", "COPYING.GPLv3"])
-        origin = (f"the LGPL shared build by BtbN/FFmpeg-Builds, {FFMPEG_WINDOWS[0]}, from FFmpeg commit "
-                  f"f1acb0a266 and the build scripts at BtbN commit c9fe511, which also pin each library linked into it.")
+    source, pyav = download(*FFMPEG_SOURCE), download(*PYAV_SOURCE)
+    archives = [source, pyav]
+    texts = member_text(source, "/COPYING.LGPLv2.1")
+    included = ""
+    if sys.platform == "win32":
+        nvidia, amd, vpl = download(*NV_CODEC_HEADERS), download(*AMF_HEADERS), download(*LIBVPL_SOURCE)
+        archives += [nvidia, amd, vpl]
+        included = (
+            "\nLinked in for the GPU encoders: code from NVIDIA's nv-codec-headers 12.2.72.0 and AMD's AMF headers\n"
+            "1.4.36 (NVENC, AMF), and Intel's libvpl 2.15.0 dispatcher (QSV), linked statically. Their notices:\n"
+        )
+        texts += "".join(f"\n\n{'=' * 78}\n{name}\n{'=' * 78}\n\n{text.strip()}" for name, text in [
+            ("nv-codec-headers 12.2.72.0 (MIT)", leading_comment(member_text(nvidia, "/include/ffnvcodec/nvEncodeAPI.h"))),
+            ("AMF headers 1.4.36 (MIT)", leading_comment(member_text(amd, "/AMF/core/Version.h"))),
+            ("libvpl 2.15.0 (MIT)", member_text(vpl, "-2.15.0/LICENSE")),
+            ("libvpl 2.15.0 third-party programs", member_text(vpl, "-2.15.0/third-party-programs.txt")),
+        ])
+    origin = f"{FFMPEG_SOURCE[0]} (SHA-256 {FFMPEG_SOURCE[1]}), compiled by build_ffmpeg.py without changes."
     for archive in archives:
         shutil.copy2(archive, SOURCES / archive.name)
     shutil.copy2(__file__, SOURCES / Path(__file__).name)
     (SOURCES / "BUILD-INFO.txt").write_text(
-        f"FFmpeg {version} for {sys.platform} {platform.machine()}\nOrigin: {origin}\n"
+        f"FFmpeg 8.1.3 for {sys.platform} {platform.machine()}\nOrigin: {origin}\n{included}"
         f"PyAV 18.1.0 compiled against it by build_ffmpeg.py.\n\n{configuration}",
         encoding="utf-8",
     )
     (PREFIX / "NOTICE.txt").write_text(
-        f"FFmpeg {version}\nLicense: {license_name}\n\n"
+        "FFmpeg 8.1.3\nLicense: GNU Lesser General Public License, version 2.1 or later\n\n"
         "Klipp uses FFmpeg's libraries (libavcodec, libavformat, libavfilter, libavdevice, libavutil,\n"
         "libswscale, libswresample) and the ffmpeg program, unmodified, as separate shared libraries\n"
         "inside the app's engine folder (server-backend/_internal). They can be replaced by compatible\n"
         "builds of the same version.\n\n"
-        f"Built from {origin}\n\n"
+        f"Built from {origin}\n{included}\n"
         "The complete corresponding source code and build scripts are published with every Klipp release\n"
         "as ffmpeg-sources. FFmpeg itself is available at https://ffmpeg.org.\n\n"
         f"Build configuration:\n{configuration.strip()}\n\n{'=' * 78}\n\n{texts}",
@@ -201,7 +274,7 @@ def main() -> int:
     if sys.platform == "darwin":
         build_ffmpeg_macos()
     elif sys.platform == "win32":
-        install_ffmpeg_windows()
+        build_ffmpeg_windows()
     else:
         raise SystemExit("Klipp si distribuisce solo per macOS e Windows.")
     build_pyav()

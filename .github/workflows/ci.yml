@@ -36,6 +36,12 @@ jobs:
 
       - run: python -m pip install --require-hashes -r backend/requirements-lock.txt
 
+      # FFmpeg is compiled with MSVC from MSYS2's shell, make and NASM.
+      - name: Install the FFmpeg build tools
+        run: C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed make nasm pkgconf diffutils
+
+      - uses: ilammy/msvc-dev-cmd@v1
+
       # Replaces PyPI's PyAV with one built on the LGPL FFmpeg the app ships,
       # so the tests and the sidecar use the same libraries.
       - name: Build the LGPL FFmpeg and PyAV
