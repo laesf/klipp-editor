@@ -28,7 +28,7 @@ jobs:
     name: ${{ matrix.name }}
     needs: checks
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -89,11 +89,25 @@ jobs:
         if: runner.os == 'Windows'
         run: C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed make nasm pkgconf diffutils
 
+      # Saved right after the build, so a later failure does not throw it away.
+      - uses: actions/cache/restore@v4
+        id: ffmpeg-cache
+        if: runner.os == 'Windows'
+        with:
+          path: backend/build/ffmpeg
+          key: ffmpeg-windows-${{ hashFiles('backend/build_ffmpeg.py') }}
+
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
 
       - name: Build the LGPL FFmpeg and PyAV
         run: python backend/build_ffmpeg.py
+
+      - uses: actions/cache/save@v4
+        if: runner.os == 'Windows' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        with:
+          path: backend/build/ffmpeg
+          key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
 
       - name: Test the backend
         run: python -m pytest

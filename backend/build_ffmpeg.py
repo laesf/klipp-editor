@@ -177,11 +177,21 @@ def build_windows_deps() -> None:
 
 
 def build_ffmpeg_windows() -> None:
+    # The build takes about 25 minutes on a CI runner: reuse one made by this
+    # same script (CI caches the folder under the script's digest).
+    stamp, script = PREFIX / "BUILT-BY.txt", hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    if stamp.is_file() and stamp.read_text(encoding="utf-8") == script:
+        print(f"FFmpeg già compilato da questo build_ffmpeg.py: {PREFIX}")
+        return
     build_windows_deps()
     source = unpack(download(*FFMPEG_SOURCE), BUILD / "ffmpeg-source")
     shutil.rmtree(PREFIX, ignore_errors=True)
     configure = " ".join(f"'{option}'" for option in WINDOWS_CONFIGURE)
     msys(f'./configure --prefix="$(cygpath -u \'{PREFIX}\')" {configure} || {{ tail -n 60 ffbuild/config.log; exit 1; }}; make -j{os.cpu_count()} && make install', source)
+    # MSVC builds install the import libraries next to the DLLs; PyAV looks in lib.
+    for library in (PREFIX / "bin").glob("*.lib"):
+        shutil.move(library, PREFIX / "lib" / library.name)
+    stamp.write_text(script, encoding="utf-8")
 
 
 def build_pyav() -> None:

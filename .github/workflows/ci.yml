@@ -24,7 +24,7 @@ jobs:
     # again by every release build.
     name: Backend, sidecar and app on Windows
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -40,12 +40,25 @@ jobs:
       - name: Install the FFmpeg build tools
         run: C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed make nasm pkgconf diffutils
 
+      # Saved right after the build, so a later failure does not throw it away.
+      - uses: actions/cache/restore@v4
+        id: ffmpeg-cache
+        with:
+          path: backend/build/ffmpeg
+          key: ffmpeg-windows-${{ hashFiles('backend/build_ffmpeg.py') }}
+
       - uses: ilammy/msvc-dev-cmd@v1
 
       # Replaces PyPI's PyAV with one built on the LGPL FFmpeg the app ships,
       # so the tests and the sidecar use the same libraries.
       - name: Build the LGPL FFmpeg and PyAV
         run: python backend/build_ffmpeg.py
+
+      - uses: actions/cache/save@v4
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        with:
+          path: backend/build/ffmpeg
+          key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
 
       - run: python -m pytest
         working-directory: backend
