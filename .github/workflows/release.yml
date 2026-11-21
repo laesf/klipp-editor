@@ -33,10 +33,8 @@ jobs:
             os: windows-latest
             target: x86_64-pc-windows-msvc
             bundles: nsis
-          - name: macOS Intel
-            os: macos-15-intel
-            target: x86_64-apple-darwin
-            bundles: dmg
+          # Intel Macs are not in 1.0: onnxruntime, which faster-whisper
+          # needs, ships no macOS x86_64 wheel after 1.23.2.
           - name: macOS Apple Silicon
             os: macos-15
             target: aarch64-apple-darwin

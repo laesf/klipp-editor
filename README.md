@@ -1,6 +1,6 @@
 # Klipp
 
-Klipp is a desktop video editor for Windows and macOS. Choose a Natural or Dynamic editing style, or customize the editing controls, then Klipp transcribes the speech locally and exports a Premiere Pro XML sequence or a finished MP4. You can optionally review the proposed cuts of a single video first, and create SRT subtitles. Several videos chosen together are processed one after another and saved into a folder, without replacing existing files. Its automatic edits are based on speech, pauses, and filler words; it does not yet select scenes or shots by visual content.
+Klipp is a desktop video editor for Windows x64 and macOS 14 or later on Apple Silicon. Choose a Natural or Dynamic editing style, or customize the editing controls, then Klipp transcribes the speech locally and exports a Premiere Pro XML sequence or a finished MP4. You can optionally review the proposed cuts of a single video first, and create SRT subtitles. Several videos chosen together are processed one after another and saved into a folder, without replacing existing files. Its automatic edits are based on speech, pauses, and filler words; it does not yet select scenes or shots by visual content.
 
 ### How the automatic edit works
 
@@ -88,7 +88,6 @@ cd frontend
 npm run tauri build -- --target aarch64-apple-darwin --bundles dmg
 ```
 
-For an Intel Mac, use the `x86_64-apple-darwin` target on an Intel Mac.
 
 ## Interface languages
 
@@ -122,7 +121,7 @@ shasum -a 256 app-icon.png app-icon-windows.png src/logo.png $(find src-tauri/ic
 
 ## Tagged releases
 
-Pushing a `v*` tag builds a Windows x64 installer, a macOS Intel DMG, and a macOS Apple Silicon DMG. GitHub creates a draft release for review. The workflow requires signing credentials and stops if they are missing; unsigned desktop installers are not suitable for a public paid release.
+Pushing a `v*` tag builds a Windows x64 installer and a macOS Apple Silicon DMG. Intel Macs are not supported: onnxruntime, which faster-whisper needs for voice detection, publishes no macOS x86_64 build after 1.23.2. GitHub creates a draft release for review. The workflow requires signing credentials and stops if they are missing; unsigned desktop installers are not suitable for a public release.
 
 The draft release is created in this repository. To create it in another one, such as a public distribution repository, set the repository variables `RELEASE_OWNER` and `RELEASE_REPO` and the secret `RELEASE_TOKEN`, a token with write access to that repository's contents. A tag with a hyphen, such as `v1.0.0-rc.1`, makes a prerelease.
 
@@ -167,4 +166,4 @@ Send `%LOCALAPPDATA%\com.klipp.desktop\logs\backend.log` with the result: it nam
 
 **Other hardware.** With the development environment, `python benchmarks/batch/run.py --model small --output batch.json` measures a batch of three videos one after another and queued, with peak memory and how fast the interface would get progress. Useful on 8 GB machines and on Windows; send the JSON.
 
-**Releases.** Code signing, notarization and the downloaded release artifacts can be checked only once signing credentials exist, on a clean Windows PC, an Intel Mac and an Apple Silicon Mac.
+**Releases.** Code signing, notarization and the downloaded release artifacts can be checked only once signing credentials exist, on a clean Windows PC and an Apple Silicon Mac.
