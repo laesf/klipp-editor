@@ -61,11 +61,10 @@ def answers_on_logged_port(log: str, inherited_port: int) -> bool:
 
 
 def check_licenses(executable: Path) -> None:
-    """The notices have to ship inside the app, with the FFmpeg license of this platform."""
+    """The notices have to ship inside the app, with the LGPL 2.1 of Klipp's own FFmpeg build."""
     folder = executable.parent / "licenses" if os.name == "nt" else executable.parents[1] / "Resources" / "licenses"
     ffmpeg = (folder / "FFMPEG.txt").read_text(encoding="utf-8")
-    expected = "version 3 or later" if os.name == "nt" else "version 2.1 or later"
-    assert f"License: GNU Lesser General Public License, {expected}" in ffmpeg, ffmpeg[:200]
+    assert "License: GNU Lesser General Public License, version 2.1 or later" in ffmpeg, ffmpeg[:200]
     assert "FFmpeg" in (folder / "THIRD-PARTY-NOTICES.txt").read_text(encoding="utf-8")
     print(f"licenses: {folder}")
 

@@ -37,7 +37,7 @@ python -m pip install --require-hashes -r backend/requirements-lock.txt
 
 In development the Rust host runs the API with the Python of this environment: `.venv/bin/python` on macOS, `.venv\Scripts\python.exe` on Windows. The API binds a free loopback port itself and prints it as `KLIPP_PORT=<port>` for the host; set `KLIPP_PORT` to choose the port when running `backend/server.py` or the sidecar on its own.
 
-The app ships an LGPL build of FFmpeg instead of the GPL builds that come with PyAV and imageio-ffmpeg on PyPI. Build it once per environment: it compiles FFmpeg 8.1.3 on macOS (NASM is needed on Intel Macs) or downloads a pinned LGPL build on Windows, then compiles PyAV against it and installs it into the active environment:
+The app ships an LGPL build of FFmpeg instead of the GPL builds that come with PyAV and imageio-ffmpeg on PyPI. Build it once per environment: it compiles FFmpeg 8.1.3 (on Windows with MSVC from a Developer PowerShell, with CMake and MSYS2's `make nasm pkgconf diffutils`; about 25 minutes on a CI runner, reused while `build_ffmpeg.py` is unchanged), then compiles PyAV against it and installs it into the active environment:
 
 ```sh
 python backend/build_ffmpeg.py
@@ -146,10 +146,10 @@ Configure these GitHub Actions secrets:
 
 Every bundle carries a `licenses` folder (`Klipp.app/Contents/Resources/licenses` on macOS, next to `klipp.exe` on Windows):
 
-- `FFMPEG.txt`: the FFmpeg version, its license (LGPL 2.1 or later on macOS, LGPL 3 or later on Windows, where the build links libraries that require version 3), the build configuration and where the source is published;
+- `FFMPEG.txt`: the FFmpeg version, its license (LGPL 2.1 or later on both platforms), on Windows the notices of NVIDIA's and AMD's encoder headers and Intel's libvpl linked into it, the build configuration and where the source is published;
 - `THIRD-PARTY-NOTICES.txt`: CPython, the Python packages the engine imports, the Rust crates linked into the app and the npm packages bundled into the interface, with their license files.
 
-`build_ffmpeg.py` also collects the corresponding source in `backend/build/ffmpeg-sources`: the FFmpeg and PyAV source archives, on Windows the build scripts that pin each library linked in, the build script and its configuration. The release workflow attaches it to the draft release as `ffmpeg-sources-<target>.zip`.
+`build_ffmpeg.py` also collects the corresponding source in `backend/build/ffmpeg-sources`: the FFmpeg and PyAV source archives, on Windows those of nv-codec-headers, the AMF headers and libvpl, the build script and its configuration. The release workflow attaches it to the draft release as `ffmpeg-sources-<target>.zip`.
 
 ## Checks on other machines
 

@@ -8,8 +8,8 @@ What is shipped is read from the build itself, not from a list kept by hand:
 - the Rust crates linked into the desktop host for the platform being built;
 - the npm packages bundled into the interface, and code copied into it
   (the Lucide icon paths);
-- the LGPL FFmpeg from build_ffmpeg.py, whose license and source differ
-  between macOS (LGPL 2.1) and Windows (LGPL 3);
+- the LGPL 2.1 FFmpeg from build_ffmpeg.py, with on Windows the notices of
+  the GPU encoder SDKs linked into it;
 - what the packages carry without a license of its own: the Silero VAD model
   in faster-whisper and, on Windows, Intel's OpenMP runtime in ctranslate2
   (texts in backend/licenses), and the Whisper models downloaded at first use.
