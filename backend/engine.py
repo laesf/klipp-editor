@@ -257,6 +257,7 @@ class SemanticVideoEngine:
     ) -> list[tuple[float, float]]:
         """Spans of speech no word covers, widened by a margin up to the words around them."""
         words = sorted((word.start, word.end) for segment in decoded for word in segment)
+        margin = cls.LOST_SPEECH_MARGIN
         spans = []
         for start, end in regions:
             cursor = start
@@ -267,10 +268,19 @@ class SemanticVideoEngine:
                 if gap_end - cursor >= cls.LOST_SPEECH:
                     before = max([0.0, *(e for s, e in words if e <= cursor)])
                     after = min([length, *(s for s, e in words if s >= gap_end)])
-                    spans.append((max(before, cursor - cls.LOST_SPEECH_MARGIN), min(after, gap_end + cls.LOST_SPEECH_MARGIN)))
+                    spans.append((max(before, cursor - margin), min(after, gap_end + margin)))
                 cursor = max(cursor, word_end)
                 if cursor >= end:
                     break
+        # The VAD can split one stretch of speech in two; a part with no word
+        # at all next to a lost span is lost with it, however short. Alone it
+        # is left out: short wordless regions are mostly breaths and noise.
+        for start, end in regions:
+            if any(word_start < end and word_end > start for word_start, word_end in words):
+                continue
+            for index, (low, high) in enumerate(spans):
+                if start - margin < high and end + margin > low:
+                    spans[index] = (min(low, max(0.0, start - margin)), max(high, min(length, end + margin)))
         return spans
 
     @classmethod

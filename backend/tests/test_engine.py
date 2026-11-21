@@ -373,6 +373,28 @@ def test_decodes_again_speech_that_no_word_covers(monkeypatch, silence):
     ]
 
 
+def test_decodes_again_speech_the_vad_split_in_two(monkeypatch, silence):
+    from conftest import FakeWhisperModel
+
+    # The last word is in a region of its own, shorter than LOST_SPEECH,
+    # right after the one nobody decoded: both go back as one span.
+    batched = FakeWhisperModel([[("Oggi", 0.5, 2.0), ("tempo.", 2.0, 3.9)]])
+    sequential = FakeWhisperModel([[("Uno", 0.2, 1.5), ("via.", 2.7, 3.3)]])
+    models = {True: batched, False: sequential}
+    monkeypatch.setattr(SemanticVideoEngine, "_get_or_load_model", classmethod(lambda cls, model_dir, batched: models[batched]))
+    monkeypatch.setattr(SemanticVideoEngine, "_speech_regions", staticmethod(lambda audio, heard: [(0.4, 4.0), (6.0, 8.5), (8.5, 9.3)]))
+
+    spans = []
+    original = sequential.transcribe
+    sequential.transcribe = lambda audio, **options: spans.append(len(audio) / SAMPLE_RATE) or original(audio, **options)
+
+    result = SemanticVideoEngine.transcribe(silence, "model", batch_size=4)
+
+    # From 0.1 s before the first region to 0.1 s after the second.
+    assert spans == [pytest.approx(3.5)]
+    assert result[1][-1] == Word(" via.", pytest.approx(8.6), pytest.approx(9.2))
+
+
 def test_leaves_alone_speech_the_words_cover(monkeypatch, silence):
     from conftest import FakeWhisperModel
 
