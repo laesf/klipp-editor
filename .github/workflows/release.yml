@@ -195,6 +195,33 @@ jobs:
         shell: bash
         run: npm run tauri --prefix frontend -- build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
 
+      # The installer that is kept or published, not a rebuild of it.
+      - name: Install and start the Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ErrorActionPreference = "Stop"
+          $installer = Get-ChildItem frontend/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Start-Process $installer.FullName -ArgumentList "/S" -Wait
+          $app = Get-ChildItem $env:LOCALAPPDATA -Recurse -Filter klipp.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $app) { throw "Klipp.exe was not installed" }
+          Write-Output "Installed at $($app.FullName)"
+          python backend/smoke_app.py $app.FullName
+
+      - name: Open the DMG and start the app
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          dmg=$(ls frontend/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg | head -n 1)
+          hdiutil verify "$dmg"
+          mount=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
+          app_copy=$(mktemp -d)
+          ditto "$mount/Klipp.app" "$app_copy/Klipp.app"
+          hdiutil detach "$mount"
+          python backend/smoke_app.py "$app_copy/Klipp.app/Contents/MacOS/klipp"
+
       - name: Keep the dry-run installer and FFmpeg source
         if: env.RELEASE != 'true'
         uses: actions/upload-artifact@v4
