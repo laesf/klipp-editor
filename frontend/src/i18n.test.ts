@@ -8,7 +8,7 @@ const root = join(import.meta.dirname, "..", "..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
 
 // Sample arguments for every worded function: numbers, booleans, names and engine parameters.
-const SAMPLE_PARAMS = { done_mb: 12, total_mb: 148, model: "base", size_mb: 148, action: "export", name: "edit.xml", needed_bytes: 2.5e9, fps: 12.5, count: 2 };
+const SAMPLE_PARAMS = { done_mb: 12, total_mb: 148, model: "base", size_mb: 148, action: "export", name: "edit.xml", needed_bytes: 2.5e9, fps: 12.5, count: 2, status: 503, needed_mb: 486, free_mb: 120 };
 const sample = (fn: (...args: never[]) => unknown) =>
   (fn as (...args: unknown[]) => unknown)(...[2, 3, "x"].slice(0, fn.length).map((value, index) => (fn.length === 1 && index === 0 && fn.toString().includes("p.") ? SAMPLE_PARAMS : value)));
 

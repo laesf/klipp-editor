@@ -180,6 +180,10 @@ const it = {
     model_offline: (p: Params) =>
       `Per scaricare il modello vocale «${p.model}» (${p.size_mb} MB) serve una connessione a internet. Controlla la connessione e riprova: il download riprenderà da dove si è fermato.`,
     model_corrupted: () => "Il modello vocale scaricato è danneggiato. Riprova per scaricarlo di nuovo.",
+    model_server_error: (p: Params) =>
+      `Il server da cui Klipp scarica il modello vocale «${p.model}» ha risposto con un errore (${p.status}). Riprova tra qualche minuto; se usi una rete aziendale o una VPN, prova con un’altra connessione.`,
+    model_no_space: (p: Params) =>
+      `Il modello vocale «${p.model}» richiede ancora ${p.needed_mb} MB, ma sul disco ne restano ${p.free_mb}. Libera spazio o scegli un modello più piccolo.`,
     disk_full: () => "Spazio su disco esaurito. Libera spazio o scegli un’altra cartella e riprova.",
     permission_denied: () => "Klipp non ha il permesso di scrivere nella cartella scelta. Scegli un’altra cartella.",
     render_failed: () => "Il rendering del video non è riuscito. I dettagli sono nel log di Klipp.",
@@ -449,6 +453,10 @@ const en: Messages = {
     model_offline: (p: Params) =>
       `Downloading the “${p.model}” speech model (${p.size_mb} MB) needs an internet connection. Check your connection and try again: the download will resume where it stopped.`,
     model_corrupted: () => "The downloaded speech model is damaged. Try again to download it anew.",
+    model_server_error: (p: Params) =>
+      `The server Klipp downloads the “${p.model}” speech model from answered with an error (${p.status}). Try again in a few minutes; on a company network or a VPN, try another connection.`,
+    model_no_space: (p: Params) =>
+      `The “${p.model}” speech model still needs ${p.needed_mb} MB, but the disk has ${p.free_mb} MB left. Free up space or choose a smaller model.`,
     disk_full: () => "The disk is full. Free up space or choose another folder and try again.",
     permission_denied: () => "Klipp is not allowed to write to the chosen folder. Choose another folder.",
     render_failed: () => "Rendering the video failed. The details are in the Klipp log.",

@@ -1,7 +1,9 @@
 """Download and locate the Whisper models used for transcription."""
 
 import hashlib
+import math
 import os
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -124,6 +126,11 @@ def ensure_model(
         return directory
 
     directory.mkdir(parents=True, exist_ok=True)
+    # Better to say so now than to stop with a full disk halfway through.
+    remaining = sum(file.size - _downloaded(directory / file.name, file) for file in model.files)
+    free = shutil.disk_usage(directory).free
+    if free < remaining:
+        raise ModelUnavailable("model_no_space", model=name, needed_mb=math.ceil(remaining / 1e6), free_mb=free // 1_000_000)
     report = on_progress or (lambda fraction: None)
     owns_client = client is None
     if client is None:
@@ -142,12 +149,24 @@ def ensure_model(
                     lambda received, done=completed: report((done + received) / model.size),
                 )
             completed += file.size
+    except httpx.HTTPStatusError as exc:
+        # Reached, but refused or failing: a connection check would not help.
+        raise ModelUnavailable("model_server_error", model=name, status=exc.response.status_code) from exc
     except httpx.HTTPError as exc:
         raise ModelUnavailable("model_offline", model=name, size_mb=round(model.size / 1e6)) from exc
     finally:
         if owns_client:
             client.close()
     return directory
+
+
+def _downloaded(target: Path, file: ModelFile) -> int:
+    """Bytes of the file already on disk, installed or partly downloaded."""
+    if target.is_file() and target.stat().st_size == file.size:
+        return file.size
+    partial = target.with_name(f"{target.name}.part")
+    size = partial.stat().st_size if partial.is_file() else 0
+    return size if size <= file.size else 0
 
 
 def _download(

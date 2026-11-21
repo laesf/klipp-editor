@@ -1,4 +1,5 @@
 import hashlib
+import math
 
 import httpx
 import pytest
@@ -136,3 +137,27 @@ def test_cancelling_keeps_the_partial_download_for_later():
     models.ensure_model("test", client=hub.client())
     assert hub.requests[-1].headers["range"] == f"bytes={kept}-"
     assert (directory / "model.bin").read_bytes() == WEIGHTS
+
+
+@pytest.mark.parametrize("status", [403, 429, 503])
+def test_says_the_server_failed_when_it_answers_with_an_error(status):
+    hub = httpx.MockTransport(lambda request: httpx.Response(status))
+
+    with pytest.raises(models.ModelUnavailable) as raised:
+        models.ensure_model("test", client=httpx.Client(transport=hub))
+
+    assert (raised.value.code, raised.value.params) == ("model_server_error", {"model": "test", "status": status})
+
+
+def test_checks_the_free_space_before_downloading(monkeypatch):
+    hub = Hub()
+    monkeypatch.setattr(models.shutil, "disk_usage", lambda path: type("Usage", (), {"free": 1000})())
+
+    with pytest.raises(models.ModelUnavailable) as raised:
+        models.ensure_model("test", client=hub.client())
+
+    assert (raised.value.code, raised.value.params) == (
+        "model_no_space",
+        {"model": "test", "needed_mb": math.ceil(models.MODELS["test"].size / 1e6), "free_mb": 0},
+    )
+    assert hub.requests == []
