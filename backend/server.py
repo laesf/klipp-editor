@@ -576,6 +576,10 @@ class RenderFailed(RuntimeError):
     """FFmpeg exited with an error; the message is the end of its log."""
 
 
+class RenderStalled(RenderFailed):
+    """FFmpeg stopped producing output and was stopped."""
+
+
 def _out_of_space(exc: Exception) -> bool:
     return (isinstance(exc, OSError) and exc.errno == errno.ENOSPC) or "No space left on device" in str(exc)
 
@@ -639,7 +643,7 @@ def _run_ffmpeg(command: list[str], output_path: Path, duration: float, on_progr
                 elif separator and key == "progress" and value == "end":
                     on_progress(1.0)
                 if time.monotonic() - moved > stall_after:
-                    raise RenderFailed(f"FFmpeg made no progress for {stall_after:.0f} s.")
+                    raise RenderStalled(f"FFmpeg made no progress for {stall_after:.0f} s.")
             return_code = process.wait()
         except BaseException:
             process.kill()
@@ -889,8 +893,10 @@ def _render_with_fallback(
         raise
     except Exception as exc:
         software = _software_encoder_config(encoder.get("bitrate") or _bitrate(width, height, float(rate)))
-        # The software encoder would only fill the same disk, more slowly.
-        if encoder == software or _out_of_space(exc):
+        # The software encoder would only fill the same disk, more slowly. It
+        # is tried again after a stall only: h264_mf has stalled from the
+        # first frame on CI runners after passing its probe.
+        if _out_of_space(exc) or (encoder == software and not isinstance(exc, RenderStalled)):
             raise
         output_path.unlink(missing_ok=True)
         print(f"{encoder['codec']} failed, rendering with {software['codec']}: {exc}", file=sys.stderr, flush=True)

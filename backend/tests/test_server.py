@@ -605,6 +605,28 @@ def test_without_libx264_a_failed_render_retries_with_the_system_software_encode
     assert attempts[0] != attempts[1]
 
 
+@pytest.mark.parametrize(("error", "attempts"), [(server.RenderStalled("no progress"), 2), (server.RenderFailed("Invalid argument"), 1)])
+def test_only_a_stalled_software_render_is_tried_again(monkeypatch, tmp_path, error, attempts):
+    # h264_mf has stalled from the first frame on CI runners after passing its 0.5 s probe.
+    monkeypatch.setattr(server.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(server, "_encoder_works", lambda codec, *options: codec == "h264_mf")
+    software = server._software_encoder_config("3000k")
+    calls = []
+
+    def render(*args, encoder, **kwargs):
+        calls.append(encoder["codec"])
+        raise error
+
+    monkeypatch.setattr(server, "_run_ffmpeg_render", render)
+    with pytest.raises(type(error)):
+        server._render_with_fallback(
+            "ffmpeg", tmp_path / "in.mp4", tmp_path / "out.mp4", [], [],
+            width=2, height=2, rate=Fraction(25), video_start=0.0, sample_rate=48000, output_duration=1.0,
+            encoder=software, threads=1, on_progress=lambda fraction: None,
+        )
+    assert calls == [software["codec"]] * attempts
+
+
 def run_in_thread(function):
     results = []
     thread = threading.Thread(target=lambda: results.append(function()))
@@ -718,7 +740,7 @@ def silent_ffmpeg():
 def test_an_ffmpeg_that_stops_moving_is_stopped(tmp_path):
     server._this_job.job = server._Job("")
     started = time.monotonic()
-    with pytest.raises(server.RenderFailed, match="no progress"):
+    with pytest.raises(server.RenderStalled, match="no progress"):
         server._run_ffmpeg(silent_ffmpeg(), tmp_path / "out.mov", 1.0, lambda fraction: None, stall_after=1)
     assert time.monotonic() - started < 5
 
