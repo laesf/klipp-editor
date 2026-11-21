@@ -95,6 +95,8 @@ WINDOWS_CONFIGURE = [
     "--enable-ffnvcodec",
     "--enable-nvenc",
     "--enable-amf",
+    # AMD's screen capture source includes a C++-only AMF header from C.
+    "--disable-filter=amf_capture",
     "--enable-libvpl",
     # libvpl is static, and its vpl.pc names the Windows libraries it needs
     # only for MinGW. configure hands these to link.exe untranslated.
