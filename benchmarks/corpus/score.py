@@ -137,8 +137,11 @@ def main() -> int:
     settings = {"language": args.language, "model_size": args.model, **STYLES[args.style]}
     results = [score(client, v, read_labels(labels), settings) for v, labels in pairs if labels.is_file()]
 
-    totals = {name: {key: sum(r[name][key] for r in results if name in r) for key in results[0][name]}
-              for name in ("false_starts", "fillers", "keep") if results and name in results[0]}
+    totals = {}
+    for name in ("false_starts", "fillers", "keep"):
+        rows = [result[name] for result in results if name in result]  # a failed video has none
+        if rows:
+            totals[name] = {key: sum(row[key] for row in rows) for key in rows[0]}
     report = {"model": args.model, "style": args.style, "language": args.language,
               "machine": f"{platform.system()} {platform.machine()}", "totals": totals, "videos": results}
     text = json.dumps(report, indent=2, ensure_ascii=False)
