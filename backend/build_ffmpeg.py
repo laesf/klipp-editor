@@ -176,7 +176,7 @@ def build_ffmpeg_windows() -> None:
     source = unpack(download(*FFMPEG_SOURCE), BUILD / "ffmpeg-source")
     shutil.rmtree(PREFIX, ignore_errors=True)
     configure = " ".join(f"'{option}'" for option in WINDOWS_CONFIGURE)
-    msys(f'./configure --prefix="$(cygpath -u \'{PREFIX}\')" {configure} && make -j{os.cpu_count()} && make install', source)
+    msys(f'./configure --prefix="$(cygpath -u \'{PREFIX}\')" {configure} || {{ tail -n 60 ffbuild/config.log; exit 1; }}; make -j{os.cpu_count()} && make install', source)
 
 
 def build_pyav() -> None:
