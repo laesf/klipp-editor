@@ -207,8 +207,8 @@ def build_windows_deps() -> None:
     subprocess.run(["cmake", "--build", str(build), "--config", "Release", "--target", "zlibstatic", "--parallel"], check=True)
     shutil.copy2(zlib / "zlib.h", DEPS / "include")
     shutil.copy2(build / "zconf.h", DEPS / "include")
-    # configure links -lz, which the MSVC toolchain turns into z.lib.
-    shutil.copy2(build / "Release" / "zlibstatic.lib", DEPS / "lib" / "z.lib")
+    # configure links -lz, which its MSVC toolchain turns into zlib.lib.
+    shutil.copy2(build / "Release" / "zlibstatic.lib", DEPS / "lib" / "zlib.lib")
 
 
 def build_ffmpeg_windows() -> None:
