@@ -7,7 +7,7 @@ This is a beta. Read [What Klipp does not do yet](#what-klipp-does-not-do-yet) b
 ## Requirements
 
 - **macOS** 14 Sonoma or later on a Mac with Apple Silicon (M1 or later). Intel Macs are not supported.
-- **Windows** 10 or 11, 64-bit (x64).
+- **Windows** 10 or 11, 64-bit (x64). On the N editions, MP4 export needs Microsoft's Media Feature Pack (Settings › Apps › Optional features); the Premiere sequence works without it.
 - Free disk space for the speech model you choose: from 78 MB (tiny) to 1.5 GB (medium), plus room for the exported videos.
 - An internet connection the first time each speech model is used. After that Klipp works offline.
 

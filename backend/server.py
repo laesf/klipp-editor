@@ -450,15 +450,17 @@ def _software_encoder_config(bitrate: str) -> dict:
 
     Development builds have libx264. The LGPL build Klipp ships has none, so
     it asks the system: VideoToolbox may fall back to Apple's software
-    encoder, and Media Foundation has one on every Windows but the N editions,
-    which are left with OpenH264.
+    encoder, and Media Foundation has one on every Windows but the N editions
+    without the Media Feature Pack, where only the Premiere sequence can be
+    exported.
     """
     common = ["-pix_fmt", "yuv420p", "-movflags", "+faststart"]
     if platform.system() == "Darwin" and not _encoder_works("libx264"):
         return {"codec": "h264_videotoolbox", "bitrate": bitrate, "ffmpeg_params": ["-allow_sw", "1", *common]}
     if platform.system() == "Windows" and not _encoder_works("libx264"):
-        codec = "h264_mf" if _encoder_works("h264_mf", "-b:v", "1M") else "libopenh264"
-        return {"codec": codec, "bitrate": bitrate, "ffmpeg_params": common}
+        if not _encoder_works("h264_mf", "-b:v", "1M"):
+            raise _error(422, "no_h264_encoder")
+        return {"codec": "h264_mf", "bitrate": bitrate, "ffmpeg_params": common}
     return {"codec": "libx264", "preset": "medium", "ffmpeg_params": ["-crf", "18", *common]}
 
 

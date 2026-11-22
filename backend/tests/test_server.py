@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import av
 import imageio_ffmpeg
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 import media_kit
@@ -723,8 +724,17 @@ def test_a_compiled_in_encoder_without_its_hardware_is_skipped(monkeypatch):
     monkeypatch.setattr(server, "_encoder_works", lambda codec, *options: codec in ("h264_qsv", "h264_mf"))
     assert server.detect_hardware_config()["codec"] == "h264_qsv"
 
+
+
+def test_windows_without_any_h264_encoder_says_so_before_rendering(monkeypatch):
+    # Windows N editions have no Media Foundation H.264 encoder, and Klipp's
+    # LGPL FFmpeg has no other software one.
+    monkeypatch.setattr(server.platform, "system", lambda: "Windows")
     monkeypatch.setattr(server, "_encoder_works", lambda codec, *options: False)
-    assert server.detect_hardware_config()["codec"] == "libopenh264"
+    with pytest.raises(HTTPException) as raised:
+        server.detect_hardware_config()
+    assert raised.value.status_code == 422
+    assert raised.value.detail == {"code": "no_h264_encoder", "params": {}}
 
 
 def test_encoders_are_probed_on_this_machine():
