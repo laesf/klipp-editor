@@ -146,10 +146,10 @@ Configure these GitHub Actions secrets:
 
 Every bundle carries a `licenses` folder (`Klipp.app/Contents/Resources/licenses` on macOS, next to `klipp.exe` on Windows):
 
-- `FFMPEG.txt`: the FFmpeg version, its license (LGPL 2.1 or later on both platforms), on Windows the notices of NVIDIA's and AMD's encoder headers and Intel's libvpl linked into it, the build configuration and where the source is published;
+- `FFMPEG.txt`: the FFmpeg version, its license (LGPL 2.1 or later on both platforms), on Windows the notices of NVIDIA's and AMD's encoder headers, Intel's libvpl and zlib linked into it, the build configuration and where the source is published;
 - `THIRD-PARTY-NOTICES.txt`: CPython, the Python packages the engine imports, the Rust crates linked into the app and the npm packages bundled into the interface, with their license files.
 
-`build_ffmpeg.py` also collects the corresponding source in `backend/build/ffmpeg-sources`: the FFmpeg and PyAV source archives, on Windows those of nv-codec-headers, the AMF headers and libvpl, the build script and its configuration. The release workflow attaches it to the draft release as `ffmpeg-sources-<target>.zip`.
+`build_ffmpeg.py` also collects the corresponding source in `backend/build/ffmpeg-sources`: the FFmpeg and PyAV source archives, on Windows those of nv-codec-headers, the AMF headers, libvpl and zlib, the build script and its configuration. The release workflow attaches it to the draft release as `ffmpeg-sources-<target>.zip`.
 
 ## Checks on other machines
 

@@ -9,7 +9,7 @@ What is shipped is read from the build itself, not from a list kept by hand:
 - the npm packages bundled into the interface, and code copied into it
   (the Lucide icon paths);
 - the LGPL 2.1 FFmpeg from build_ffmpeg.py, with on Windows the notices of
-  the GPU encoder SDKs linked into it;
+  the GPU encoder SDKs and zlib linked into it;
 - what the packages carry without a license of its own: the Silero VAD model
   in faster-whisper and, on Windows, Intel's OpenMP runtime in ctranslate2
   (texts in backend/licenses), and the Whisper models downloaded at first use.

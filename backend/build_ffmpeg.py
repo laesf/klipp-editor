@@ -51,6 +51,11 @@ LIBVPL_SOURCE = (
     "https://github.com/intel/libvpl/archive/refs/tags/v2.15.0.tar.gz",
     "7218c3b8206b123204c3827ce0cf7c008d5c693c1f58ab461958d05fe6f847b3",
 )
+# Inflates PNG frames and compressed MP4 headers; macOS links the system's.
+ZLIB_SOURCE = (
+    "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz",
+    "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23",
+)
 DEPS = BUILD / "ffmpeg-deps"
 MSYS_BASH = Path(os.environ.get("MSYS2_ROOT", r"C:\msys64")) / "usr" / "bin" / "bash.exe"
 SOURCES = BUILD / "ffmpeg-sources"
@@ -99,6 +104,7 @@ WINDOWS_CONFIGURE = [
     # header from C, and the WinRT one is C++ built on the static runtime.
     "--disable-filter=amf_capture,gfxcapture",
     "--enable-libvpl",
+    "--enable-zlib",
     # libvpl is static, and its vpl.pc names the Windows libraries it needs
     # only for MinGW. configure hands these to link.exe untranslated.
     "--extra-libs=advapi32.lib ole32.lib",
@@ -194,6 +200,15 @@ def build_windows_deps() -> None:
                     "-DBUILD_EXAMPLES=OFF", "-DBUILD_TOOLS=OFF"], check=True)
     subprocess.run(["cmake", "--build", str(build), "--config", "Release", "--parallel"], check=True)
     subprocess.run(["cmake", "--install", str(build), "--config", "Release", "--prefix", str(DEPS)], check=True)
+    zlib = unpack(download(*ZLIB_SOURCE), BUILD / "zlib-source")
+    build = BUILD / "zlib-build"
+    shutil.rmtree(build, ignore_errors=True)
+    subprocess.run(["cmake", "-S", str(zlib), "-B", str(build)], check=True)
+    subprocess.run(["cmake", "--build", str(build), "--config", "Release", "--target", "zlibstatic", "--parallel"], check=True)
+    shutil.copy2(zlib / "zlib.h", DEPS / "include")
+    shutil.copy2(build / "zconf.h", DEPS / "include")
+    # configure links -lz, which the MSVC toolchain turns into z.lib.
+    shutil.copy2(build / "Release" / "zlibstatic.lib", DEPS / "lib" / "z.lib")
 
 
 def build_ffmpeg_windows() -> None:
@@ -271,16 +286,19 @@ def write_notice_and_sources(configuration: str) -> None:
     included = ""
     if sys.platform == "win32":
         nvidia, amd, vpl = download(*NV_CODEC_HEADERS), download(*AMF_HEADERS), download(*LIBVPL_SOURCE)
-        archives += [nvidia, amd, vpl]
+        zlib = download(*ZLIB_SOURCE)
+        archives += [nvidia, amd, vpl, zlib]
         included = (
             "\nLinked in for the GPU encoders: code from NVIDIA's nv-codec-headers 12.2.72.0 and AMD's AMF headers\n"
-            "1.4.36 (NVENC, AMF), and Intel's libvpl 2.15.0 dispatcher (QSV), linked statically. Their notices:\n"
+            "1.4.36 (NVENC, AMF), and Intel's libvpl 2.15.0 dispatcher (QSV), linked statically; zlib 1.3.1,\n"
+            "linked statically for compressed video and headers. Their notices:\n"
         )
         texts += "".join(f"\n\n{'=' * 78}\n{name}\n{'=' * 78}\n\n{text.strip()}" for name, text in [
             ("nv-codec-headers 12.2.72.0 (MIT)", leading_comment(member_text(nvidia, "/include/ffnvcodec/nvEncodeAPI.h"))),
             ("AMF headers 1.4.36 (MIT)", leading_comment(member_text(amd, "/AMF/core/Version.h"))),
             ("libvpl 2.15.0 (MIT)", member_text(vpl, "-2.15.0/LICENSE")),
             ("libvpl 2.15.0 third-party programs", member_text(vpl, "-2.15.0/third-party-programs.txt")),
+            ("zlib 1.3.1 (zlib License)", member_text(zlib, "zlib-1.3.1/LICENSE")),
         ])
     origin = f"{FFMPEG_SOURCE[0]} (SHA-256 {FFMPEG_SOURCE[1]}), compiled by build_ffmpeg.py without changes."
     for archive in archives:
