@@ -19,6 +19,10 @@ Memory use depends on the model: about 1.9 GB with base and 2.3 GB with small wh
 
 **Windows.** Run the installer. It installs Klipp for your user account only, without administrator rights, and adds it to the Start menu. Windows SmartScreen can show "Windows protected your PC" for an app it has not seen often yet; check that the publisher shown is the one on the download page, then choose More info › Run anyway.
 
+## Update
+
+Klipp does not update itself yet. Quit Klipp, then install the new version over the old one: on macOS drag it into Applications and choose Replace, on Windows run the new installer. Downloaded speech models, logs and settings stay. What changed in each version is in the release notes.
+
 ## First start
 
 The first start can take up to a minute while Klipp prepares its local engine; the button reads "Starting the engine…" until it is ready. Later starts take a few seconds.

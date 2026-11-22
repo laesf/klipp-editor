@@ -99,6 +99,26 @@ jobs:
           Write-Output "Installed at $($app.FullName)"
           python backend/smoke_app.py $app.FullName
 
+      # Installing over an older Klipp has to keep the downloaded models. The
+      # installer reads the installed version from its uninstall key: an
+      # older one there makes it take the upgrade path.
+      - name: Install over an older version
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ErrorActionPreference = "Stop"
+          $marker = "$env:LOCALAPPDATA\com.klipp.desktop\models\kept.txt"
+          New-Item -ItemType File -Force $marker | Out-Null
+          Set-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Klipp" DisplayVersion "0.0.1"
+          $installer = Get-ChildItem frontend/src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Start-Process $installer.FullName -ArgumentList "/S" -Wait
+          $installed = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Klipp").DisplayVersion
+          $expected = (Get-Content frontend/src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          if ($installed -ne $expected) { throw "Installed version $installed, expected $expected" }
+          if (-not (Test-Path $marker)) { throw "The upgrade deleted the models folder" }
+          $app = Get-ChildItem $env:LOCALAPPDATA -Recurse -Filter klipp.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          python backend/smoke_app.py $app.FullName
+
       # So the installer can be tried on a real Windows PC.
       - uses: actions/upload-artifact@v4
         with:

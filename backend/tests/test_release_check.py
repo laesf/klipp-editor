@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import subprocess
 import sys
@@ -22,3 +23,14 @@ def test_a_release_needs_the_publisher_and_copyright_while_a_dry_run_does_not():
         assert release.returncode == 0
     else:
         assert release.returncode != 0 and "publisher" in release.stderr + release.stdout
+
+
+def test_release_notes_are_the_section_of_the_version():
+    spec = importlib.util.spec_from_file_location("check_release_version", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    changelog = "# Changelog\n\n## 0.3.0\n\n- Newer.\n\n## 0.2.0\n\n- Faster export.\n- Fewer cuts.\n\n## 0.1.0\n\n- First.\n"
+
+    assert module.release_notes(changelog, "0.2.0") == "- Faster export.\n- Fewer cuts."
+    assert module.release_notes(changelog, "0.1.0") == "- First."
+    assert module.release_notes(changelog, "0.2") == ""

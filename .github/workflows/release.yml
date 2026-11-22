@@ -63,10 +63,12 @@ jobs:
           cache-dependency-path: backend/requirements*.txt
 
       - name: Check release version and metadata
+        id: version
         shell: bash
         run: |
           if [ "$RELEASE" = true ]; then
-            python backend/check_release_version.py "${{ github.ref_name }}" --release
+            python backend/check_release_version.py "${{ github.ref_name }}" --release --notes "$RUNNER_TEMP/notes.md"
+            { echo "notes<<KLIPP_NOTES"; cat "$RUNNER_TEMP/notes.md"; echo; echo "KLIPP_NOTES"; } >> "$GITHUB_OUTPUT"
           else
             python backend/check_release_version.py "v$(python -c "import json; print(json.load(open('frontend/src-tauri/tauri.conf.json'))['version'])")"
           fi
@@ -201,7 +203,7 @@ jobs:
           repo: ${{ env.RELEASE_REPO }}
           tagName: ${{ github.ref_name }}
           releaseName: "Klipp ${{ github.ref_name }}"
-          releaseBody: "Klipp installers for Windows and macOS."
+          releaseBody: ${{ steps.version.outputs.notes }}
           releaseDraft: true
           # A tag such as v1.0.0-rc.1 is a prerelease.
           prerelease: ${{ contains(github.ref_name, '-') }}
