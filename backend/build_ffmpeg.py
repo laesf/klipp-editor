@@ -206,7 +206,12 @@ def build_windows_deps() -> None:
     subprocess.run(["cmake", "-S", str(zlib), "-B", str(build)], check=True)
     subprocess.run(["cmake", "--build", str(build), "--config", "Release", "--target", "zlibstatic", "--parallel"], check=True)
     shutil.copy2(zlib / "zlib.h", DEPS / "include")
-    shutil.copy2(build / "zconf.h", DEPS / "include")
+    # FFmpeg's config.h defines HAVE_UNISTD_H as 0, which zconf.h only tests
+    # with #ifdef: it would include unistd.h, which MSVC does not have.
+    zconf = (build / "zconf.h").read_text(encoding="utf-8")
+    if zconf.count("#ifdef HAVE_UNISTD_H") != 1:
+        raise SystemExit("zconf.h non ha più il controllo di HAVE_UNISTD_H atteso.")
+    (DEPS / "include" / "zconf.h").write_text(zconf.replace("#ifdef HAVE_UNISTD_H", "#if HAVE_UNISTD_H"), encoding="utf-8")
     # configure links -lz, which its MSVC toolchain turns into zlib.lib.
     shutil.copy2(build / "Release" / "zlibstatic.lib", DEPS / "lib" / "zlib.lib")
 
