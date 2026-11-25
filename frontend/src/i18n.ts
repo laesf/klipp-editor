@@ -188,7 +188,7 @@ const it = {
     permission_denied: () => "Klipp non ha il permesso di scrivere nella cartella scelta. Scegli un’altra cartella.",
     render_failed: () => "Il rendering del video non è riuscito. I dettagli sono nel log di Klipp.",
     no_h264_encoder: () =>
-      "Questa installazione di Windows non ha un encoder H.264, quindi Klipp non può creare l’MP4. Nelle edizioni N di Windows installa il Media Feature Pack (Impostazioni › App › Funzionalità facoltative) oppure esporta la sequenza Premiere (XML).",
+      "Questa installazione di Windows non ha un encoder H.264, quindi Klipp non può creare l’MP4. Nelle edizioni N installa il Media Feature Pack e riavvia: su Windows 11 da Impostazioni › App › Funzionalità facoltative, su Windows 10 da Impostazioni › App › App e funzionalità › Funzionalità facoltative. In alternativa esporta la sequenza Premiere (XML), che non lo richiede.",
     unexpected: (p: Params) =>
       `Si è verificato un errore imprevisto durante ${p.action === "export" ? "l’esportazione" : "l’analisi"}. I dettagli sono nel log di Klipp.`,
     no_segments_selected: () => "Seleziona almeno una frase da esportare.",
@@ -463,7 +463,7 @@ const en: Messages = {
     permission_denied: () => "Klipp is not allowed to write to the chosen folder. Choose another folder.",
     render_failed: () => "Rendering the video failed. The details are in the Klipp log.",
     no_h264_encoder: () =>
-      "This Windows has no H.264 encoder, so Klipp cannot create the MP4. On the N editions of Windows, install the Media Feature Pack (Settings › Apps › Optional features), or export the Premiere sequence (XML).",
+      "This Windows has no H.264 encoder, so Klipp cannot create the MP4. On the N editions, install the Media Feature Pack and restart: on Windows 11 from Settings › Apps › Optional features, on Windows 10 from Settings › Apps › Apps and Features › Optional features. Otherwise export the Premiere sequence (XML), which does not need it.",
     unexpected: (p: Params) =>
       `An unexpected error occurred during the ${p.action === "export" ? "export" : "analysis"}. The details are in the Klipp log.`,
     no_segments_selected: () => "Select at least one sentence to export.",
