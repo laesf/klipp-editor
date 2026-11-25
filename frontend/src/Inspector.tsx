@@ -79,6 +79,7 @@ interface Props {
 
 export default function Inspector(props: Props) {
   const [showTimings, setShowTimings] = useState(false);
+  const [showInterface, setShowInterface] = useState(false);
   const { locale, t, setLocale } = useI18n();
   const ti = t.inspector;
   return (
@@ -172,17 +173,25 @@ export default function Inspector(props: Props) {
       </div>
       {props.languagePicker && (
       <div className="k-sezione flex-none">
-        <span className="t-sezione">{ti.interface}</span>
-        <div className="flex items-center gap-2.5">
-          <label htmlFor="k-lingua-app" className="flex-1">{ti.language}</label>
-          <select id="k-lingua-app" className="k-select w-[132px]" aria-label={ti.interfaceLanguage} value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
-            {Object.entries(LOCALE_NAMES).map(([value, name]) => <option key={value} value={value} lang={value}>{name}</option>)}
-          </select>
-        </div>
-        <div className="flex items-center gap-2.5">
-          <span className="flex-1">{ti.engineLog}</span>
-          <button type="button" className="k-btn k-btn-secondario" onClick={props.onShowLog}>{t.engine.showLog}</button>
-        </div>
+        <button type="button" className="flex items-center gap-1.5 border-0 bg-transparent p-0 text-(--testo-2)"
+          aria-expanded={showInterface} onClick={() => setShowInterface(!showInterface)}>
+          <Icon name="freccia" size={12} stroke={2.2} className={`transition-transform duration-200 ${showInterface ? "rotate-90" : ""}`} />
+          <span className="t-sezione">{ti.interface}</span>
+        </button>
+        {showInterface && (
+          <div className="k-entra flex flex-col gap-3">
+            <div className="flex items-center gap-2.5">
+              <label htmlFor="k-lingua-app" className="flex-1">{ti.language}</label>
+              <select id="k-lingua-app" className="k-select w-[132px]" aria-label={ti.interfaceLanguage} value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
+                {Object.entries(LOCALE_NAMES).map(([value, name]) => <option key={value} value={value} lang={value}>{name}</option>)}
+              </select>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <span className="flex-1">{ti.engineLog}</span>
+              <button type="button" className="k-btn k-btn-secondario" onClick={props.onShowLog}>{t.engine.showLog}</button>
+            </div>
+          </div>
+        )}
       </div>
       )}
     </aside>
