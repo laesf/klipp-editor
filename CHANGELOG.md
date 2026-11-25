@@ -2,7 +2,7 @@
 
 Each release has a section named after its version; the release workflow publishes that section as the release notes and refuses a tag without one. Until the tag, changes go under "Unreleased", which is renamed to the version when it is tagged.
 
-## Unreleased
+## 1.0.0-rc.1
 
 First public beta.
 

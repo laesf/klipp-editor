@@ -1,6 +1,6 @@
 [package]
 name = "klipp"
-version = "0.1.5"
+version = "1.0.0-rc.1"
 description = "Local AI video editing for creators"
 authors = ["Klipp"]
 edition = "2021"
