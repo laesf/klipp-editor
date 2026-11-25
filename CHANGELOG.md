@@ -4,7 +4,7 @@ Each release has a section named after its version; the release workflow publish
 
 ## 1.0.0-rc.1
 
-First public beta.
+First public release.
 
 - Cuts pauses and false starts from speech, transcribed locally with Whisper; filler words are cut only when Whisper writes them, which on real speech is rare.
 - Natural and Dynamic editing styles, or custom controls; optional review of the proposed cuts of a single video.

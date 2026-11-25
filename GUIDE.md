@@ -2,7 +2,7 @@
 
 Klipp cuts pauses and false starts out of recorded speech and gives you either a Premiere Pro sequence or a finished MP4. Everything runs on your computer.
 
-This is a beta. Read [What Klipp does not do yet](#what-klipp-does-not-do-yet) before relying on it for a deadline.
+Read [What Klipp does not do yet](#what-klipp-does-not-do-yet) before relying on it for a deadline.
 
 ## Requirements
 
@@ -47,7 +47,7 @@ Several videos chosen together are analysed in list order with the same settings
 
 In Premiere Pro choose File › Import and select the XML file. The sequence points at the original video, so keep the video where it was when you exported, or relink it in Premiere if you move it.
 
-The import into Premiere Pro has not yet been verified on a real installation for this beta: if a sequence looks wrong (missing clips, audio out of sync, wrong frame rate), please report it with the XML and the video's details.
+The import into Premiere Pro has not yet been verified on a real installation: if a sequence looks wrong (missing clips, audio out of sync, wrong frame rate), please report it with the XML and the video's details.
 
 ## What Klipp does not do yet
 
@@ -71,12 +71,16 @@ Video and audio never leave your computer. The only network access is the downlo
 
 Deleting a model folder frees its space; Klipp downloads the model again when it is next needed.
 
+## Open-source components
+
+Klipp includes open-source components, among them FFmpeg under the GNU Lesser General Public License 2.1. Their licenses and notices are in the `licenses` folder of the app: `Klipp.app/Contents/Resources/licenses` on macOS (Control-click Klipp › Show Package Contents), `%LOCALAPPDATA%\Klipp\licenses` on Windows. The source code of the FFmpeg build is attached to each release.
+
 ## Troubleshooting
 
 - **"The video engine did not start" or "Engine stopped".** Click **Restart the engine**; the video and your settings stay as they were. If it keeps happening, restart Klipp.
 - **The model download fails.** Klipp says why: no connection, the server refused or is busy (try again later), or not enough disk space (the message gives how much is needed).
 - **A video cannot be read.** Klipp needs a video with an audio track in a common format (H.264, HEVC, ProRes; AAC or PCM audio). Try re-exporting it from the camera or phone app.
-- **Reporting a problem.** Settings › Interface › **Show the log** opens the folder with `backend.log`. Send that file with a description of what you did; it contains file names and technical details, not your video.
+- **Reporting a problem.** Open an issue on Klipp's GitHub repository, the page you downloaded Klipp from, and describe what you did; questions and suggestions go in its Discussions. Settings › Interface › **Show the log** shows `backend.log`, which helps to find the cause. It contains technical details and can contain the names and folders of your videos, not the videos themselves. Issues are public: read the log and remove anything you do not want to share before attaching it.
 
 ## Uninstall
 
