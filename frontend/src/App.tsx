@@ -729,7 +729,8 @@ export default function App() {
   if (engineFailed) pill = { kind: "ko", label: engineNeverStarted ? t.header.engineNotStarted : t.header.engineStopped, pulse: false };
   else if (!backendConnection) pill = { kind: "avvio", label: t.header.engineStarting, pulse: true };
   else if (appStep === "processing" && job) {
-    const phase = exportPhase ? t.header.export : t.header.analysis;
+    // The engine reports the download's own fraction, not the analysis'.
+    const phase = job.status.code === "downloading" ? t.steps.download : exportPhase ? t.header.export : t.header.analysis;
     pill = { kind: "lavoro", label: jobPercent === null ? `${phase}…` : `${phase} · ${jobPercent}%`, pulse: true };
   } else if (appStep === "batch" && batchSummary?.active) {
     pill = { kind: "lavoro", label: t.header.queue(batchSummary.finished, batchSummary.total), pulse: true };

@@ -198,7 +198,7 @@ const it = {
     disk_space: (p: Params) =>
       `Spazio su disco insufficiente: per questo video servono circa ${number("it-IT", Number(p.needed_bytes) / 1e9, 1)} GB liberi nella cartella scelta.`,
     premiere_mkv: () =>
-      "Premiere Pro non importa i file MKV. Converti la registrazione in MP4 o MOV senza ricodificarla (in OBS: File › Remux registrazioni) e riprova.",
+      "Premiere Pro non importa i file MKV. Converti la registrazione in MP4 o MOV senza ricodificarla (in OBS: Archivio › Converti le registrazioni) e riprova.",
     premiere_vfr: () =>
       "Il video ha un frame rate variabile: in Premiere audio e immagine potrebbero perdere la sincronia. Convertilo a frame rate costante oppure esporta come video MP4.",
     premiere_rate: (p: Params) =>
@@ -231,7 +231,7 @@ const it = {
     mp4Note: "Un nuovo video con i tagli applicati.",
     reviewCuts: "Rivedi i tagli prima di esportare",
     reviewCutsMulti: "Con più video Klipp salva i montaggi direttamente nella cartella che scegli.",
-    workflow: "Opzioni",
+    workflow: "Impostazioni del montaggio",
     removeFillers: "Rimuovi false partenze e intercalari",
     removeFillersNote: "Gli intercalari («ehm», «mm») vengono tagliati solo se la trascrizione li riconosce, e spesso non succede.",
     smartZoom: "Smart Zoom automatico",
