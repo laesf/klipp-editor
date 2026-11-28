@@ -121,11 +121,14 @@ jobs:
           $app = Get-ChildItem $env:LOCALAPPDATA -Recurse -Filter klipp.exe -ErrorAction SilentlyContinue | Select-Object -First 1
           python backend/smoke_app.py $app.FullName
 
-      # So the installer can be tried on a real Windows PC.
+      # So the installer can be tried on a real Windows PC. It ships LGPL FFmpeg, so the
+      # corresponding source travels with it.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-installer
-          path: frontend/src-tauri/target/release/bundle/nsis/*-setup.exe
+          path: |
+            frontend/src-tauri/target/release/bundle/nsis/*-setup.exe
+            backend/build/ffmpeg-sources
           retention-days: 7
 
   desktop:
