@@ -132,6 +132,12 @@ jobs:
           $dir = (Get-ItemProperty $key).InstallLocation.Trim('"')
           $uninstaller = (Get-ItemProperty $key).UninstallString.Trim('"')
           Write-Output "Installed in $dir"
+          # A silent install creates both shortcuts; checking their removal means nothing if they never existed.
+          $links = @(
+            (Join-Path ([Environment]::GetFolderPath("Programs")) "Klipp.lnk"),
+            (Join-Path ([Environment]::GetFolderPath("Desktop")) "Klipp.lnk")
+          )
+          foreach ($link in $links) { if (-not (Test-Path $link)) { throw "Shortcut missing before uninstalling: $link" } }
           if (Get-Process klipp, server-backend -ErrorAction SilentlyContinue) { throw "Klipp is still running before uninstalling" }
           # A silent NSIS uninstaller copies itself to %TEMP% and returns at once, so wait for its effects.
           Start-Process $uninstaller -ArgumentList "/S" -Wait
@@ -142,10 +148,8 @@ jobs:
           }
           $left = @()
           if (Test-Path $key) { $left += "uninstall key" }
-          if (Test-Path $dir) { $left += Get-ChildItem $dir -Recurse -Force | ForEach-Object FullName }
-          foreach ($link in "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Klipp.lnk", "$env:USERPROFILE\Desktop\Klipp.lnk") {
-            if (Test-Path $link) { $left += $link }
-          }
+          if (Test-Path $dir) { $left += @($dir) + @(Get-ChildItem $dir -Recurse -Force | ForEach-Object FullName) }
+          foreach ($link in $links) { if (Test-Path $link) { $left += $link } }
           if (Get-Process klipp, server-backend -ErrorAction SilentlyContinue) { $left += "running process" }
           if ($left) { throw "Left after uninstalling: $($left -join ', ')" }
           if (-not (Test-Path "$env:LOCALAPPDATA\com.klipp.desktop\models\kept.txt")) { throw "Uninstalling deleted the user's models" }
