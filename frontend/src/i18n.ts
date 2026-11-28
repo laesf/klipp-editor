@@ -10,7 +10,7 @@ const number = (locale: string, value: number, digits: number) =>
 
 const it = {
   locale: "it-IT",
-  documentTitle: "Klipp — Montaggio video intelligente",
+  documentTitle: "Klipp",
   number: (value: number, digits: number) => number("it-IT", value, digits),
 
   header: {
@@ -286,7 +286,7 @@ export type Messages = typeof it;
 
 const en: Messages = {
   locale: "en-US",
-  documentTitle: "Klipp — Smart video editing",
+  documentTitle: "Klipp",
   number: (value: number, digits: number) => number("en-US", value, digits),
 
   header: {
