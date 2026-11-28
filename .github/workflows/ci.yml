@@ -121,6 +121,36 @@ jobs:
           $app = Get-ChildItem $env:LOCALAPPDATA -Recurse -Filter klipp.exe -ErrorAction SilentlyContinue | Select-Object -First 1
           python backend/smoke_app.py $app.FullName
 
+      # Uninstalling has to leave nothing of the app behind but the user's data folder
+      # (models and logs), which the guide says to delete by hand.
+      - name: Uninstall
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ErrorActionPreference = "Stop"
+          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Klipp"
+          $dir = (Get-ItemProperty $key).InstallLocation.Trim('"')
+          $uninstaller = (Get-ItemProperty $key).UninstallString.Trim('"')
+          Write-Output "Installed in $dir"
+          if (Get-Process klipp, server-backend -ErrorAction SilentlyContinue) { throw "Klipp is still running before uninstalling" }
+          # A silent NSIS uninstaller copies itself to %TEMP% and returns at once, so wait for its effects.
+          Start-Process $uninstaller -ArgumentList "/S" -Wait
+          $deadline = (Get-Date).AddMinutes(2)
+          while ((Test-Path $key) -or (Test-Path $dir)) {
+            if ((Get-Date) -gt $deadline) { break }
+            Start-Sleep -Seconds 1
+          }
+          $left = @()
+          if (Test-Path $key) { $left += "uninstall key" }
+          if (Test-Path $dir) { $left += Get-ChildItem $dir -Recurse -Force | ForEach-Object FullName }
+          foreach ($link in "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Klipp.lnk", "$env:USERPROFILE\Desktop\Klipp.lnk") {
+            if (Test-Path $link) { $left += $link }
+          }
+          if (Get-Process klipp, server-backend -ErrorAction SilentlyContinue) { $left += "running process" }
+          if ($left) { throw "Left after uninstalling: $($left -join ', ')" }
+          if (-not (Test-Path "$env:LOCALAPPDATA\com.klipp.desktop\models\kept.txt")) { throw "Uninstalling deleted the user's models" }
+          Write-Output "Uninstalled: no files, shortcut, uninstall key or process left; models kept"
+
       # So the installer can be tried on a real Windows PC. It ships LGPL FFmpeg, so the
       # corresponding source travels with it.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
