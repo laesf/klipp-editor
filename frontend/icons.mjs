@@ -35,4 +35,4 @@ function sortIcns(path) {
 generate("app-icon.png", ["icon.icns", "icon.png", "32x32.png", "64x64.png", "128x128.png", "128x128@2x.png"]);
 generate("app-icon-windows.png", ["icon.ico"]);
 sortIcns(join(icons, "icon.icns"));
-console.log("Icons regenerated. If the change is approved, update icons.sha256 (see README).");
+console.log("Icons regenerated. If the change is approved, update icons.sha256 (see docs/development.md).");

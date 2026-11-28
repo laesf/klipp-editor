@@ -1,0 +1,49 @@
+name: Bug report
+description: Something in Klipp does not work as the guide says
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Questions and ideas go in Discussions. Security problems: see SECURITY.md, not a public issue.
+  - type: input
+    id: version
+    attributes:
+      label: Klipp version
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: Operating system
+      options:
+        - macOS (Apple Silicon)
+        - Windows 11
+        - Windows 10
+    validations:
+      required: true
+  - type: input
+    id: settings
+    attributes:
+      label: Speech model and editing style
+      placeholder: "base, Dynamic"
+  - type: textarea
+    id: steps
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: video
+    attributes:
+      label: Video
+      description: Container, codec, frame rate and length, and where it was recorded (phone, camera, OBS…).
+  - type: textarea
+    id: log
+    attributes:
+      label: Log (optional)
+      description: |
+        Settings › Interface › Show the log. Issues are public and the log contains the names and folders of your videos: remove what you do not want to publish.
+      render: text

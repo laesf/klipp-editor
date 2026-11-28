@@ -1,0 +1,34 @@
+# Releases
+
+How tagged releases are built, signed and published, and what each release must carry for its third-party licenses.
+
+## Tagged releases
+
+Pushing a `v*` tag builds a Windows x64 installer and a macOS Apple Silicon DMG. Intel Macs are not supported: onnxruntime, which faster-whisper needs for voice detection, publishes no macOS x86_64 build after 1.23.2. GitHub creates a draft release for review, with the version's section of [CHANGELOG.md](../CHANGELOG.md) as its notes: before tagging, rename "Unreleased" to the version and bump it in `tauri.conf.json`, `package.json`, `package-lock.json`, `Cargo.toml` and `Cargo.lock`, which the workflow checks agree. The workflow requires signing credentials and stops if they are missing; unsigned desktop installers are not suitable for a public release.
+
+To check the pipeline without signing or publishing anything, run the workflow by hand (Actions › Build Klipp desktop installers › Run workflow, or `gh workflow run release.yml --ref <branch>`). It runs the same checks and builds, installs the Windows installer and opens the DMG and starts the app from each, and keeps the installers and the FFmpeg source as `dry-run-<target>` artifacts for seven days. A tagged release runs the same install and start check right after uploading to the draft, so a failed check marks the run red before the draft is published. A dry run does not check `bundle.publisher`, `bundle.copyright` and the changelog; a tag fails while any is missing. CI also installs the Windows installer over an installation registered as an older version and checks that the downloaded models stay.
+
+The draft release is created in this repository. To create it in another one, such as a public distribution repository, set the repository variables `RELEASE_OWNER` and `RELEASE_REPO` and the secret `RELEASE_TOKEN`, a token with write access to that repository's contents. A tag with a hyphen, such as `v1.0.0-rc.1`, makes a prerelease.
+
+Configure these GitHub Actions secrets:
+
+| Secret | Purpose |
+| --- | --- |
+| `WINDOWS_CERTIFICATE` | Base64 encoded Authenticode PFX certificate |
+| `WINDOWS_CERTIFICATE_PASSWORD` | Password for the PFX certificate |
+| `APPLE_CERTIFICATE` | Base64 encoded Developer ID Application `.p12` certificate |
+| `APPLE_CERTIFICATE_PASSWORD` | Password for the `.p12` certificate |
+| `APPLE_SIGNING_IDENTITY` | Full Developer ID Application identity name |
+| `APPLE_ID` | Apple Developer account email |
+| `APPLE_PASSWORD` | App-specific Apple password |
+| `APPLE_TEAM_ID` | Apple Developer Team ID |
+
+## Licenses
+
+Every bundle carries a `licenses` folder (`Klipp.app/Contents/Resources/licenses` on macOS, next to `klipp.exe` on Windows):
+
+- `FFMPEG.txt`: the FFmpeg version, its license (LGPL 2.1 or later on both platforms), on Windows the notices of NVIDIA's and AMD's encoder headers, Intel's libvpl and zlib linked into it, the build configuration and where the source is published;
+- `THIRD-PARTY-NOTICES.txt`: CPython, the Python packages the engine imports, the Rust crates linked into the app and the npm packages bundled into the interface, with their license files.
+
+`build_ffmpeg.py` also collects the corresponding source in `backend/build/ffmpeg-sources`: the FFmpeg and PyAV source archives, on Windows those of nv-codec-headers, the AMF headers, libvpl and zlib, the build script and its configuration. The release workflow attaches it to the draft release as `ffmpeg-sources-<target>.zip`.
+

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 // `npx tauri icon` rewrites every platform's icons from one image; this catches it and any other
-// unapproved change. After an approved change, regenerate icons.sha256 as the README explains.
+// unapproved change. After an approved change, regenerate icons.sha256 as docs/development.md explains.
 const root = join(import.meta.dirname, "..");
 const locked = new Map(
   readFileSync(join(root, "icons.sha256"), "utf8").split(/\r?\n/).filter(Boolean)
