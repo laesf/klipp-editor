@@ -243,6 +243,8 @@ jobs:
           app_copy=$(cd "$(mktemp -d)" && pwd -P)
           ditto "$mount/Klipp.app" "$app_copy/Klipp.app"
           hdiutil detach "$mount"
+          # A broken seal makes macOS call a downloaded app damaged, with no way to open it.
+          codesign --verify --deep --strict "$app_copy/Klipp.app"
           python backend/smoke_app.py "$app_copy/Klipp.app/Contents/MacOS/klipp"
 
       - name: Keep the dry-run installer and FFmpeg source

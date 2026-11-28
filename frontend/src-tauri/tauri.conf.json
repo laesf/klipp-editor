@@ -41,6 +41,7 @@
     "longDescription": "Klipp transcribes speech locally, removes pauses and false starts, lets you review the cuts and exports a Premiere Pro sequence or an MP4.",
     "macOS": {
       "minimumSystemVersion": "14.0",
+      "signingIdentity": "-",
       "bundleVersion": "1.0.0"
     },
     "icon": [
