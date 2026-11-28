@@ -32,3 +32,19 @@ Every bundle carries a `licenses` folder (`Klipp.app/Contents/Resources/licenses
 
 `build_ffmpeg.py` also collects the corresponding source in `backend/build/ffmpeg-sources`: the FFmpeg and PyAV source archives, on Windows those of nv-codec-headers, the AMF headers, libvpl and zlib, the build script and its configuration. The release workflow attaches it to the draft release as `ffmpeg-sources-<target>.zip`.
 
+
+### What each distributed binary must carry
+
+These obligations apply to anything that ships a built Klipp: release installers and the installers kept as CI artifacts, which anyone can download from a public repository. Source code alone carries none of them, beyond keeping the license files in `backend/licenses` and `frontend/src/icons.LICENSE.txt`.
+
+| Component | Where | License | What has to go with the binary |
+| --- | --- | --- | --- |
+| FFmpeg 8.1.3 (libav\*, libsw\*, `ffmpeg`) | both | LGPL 2.1 or later | the license text and notice (`FFMPEG.txt`); the corresponding source and the script that built it (`ffmpeg-sources`, attached to each release and kept with each CI installer); the libraries as separate shared files that can be replaced; no terms that forbid modifying them or reverse engineering Klipp to debug such changes |
+| Intel OpenMP runtime (`libiomp5md.dll`, from the ctranslate2 wheel) | Windows | Intel End User License Agreement for Developer Tools | executable form only, as part of Klipp; terms that forbid reverse engineering it (`intel-redistribution-terms.txt`); Intel's license and third-party notices; no use of Intel's name to promote Klipp |
+| Intel oneMKL 2025.3.0 (linked into `ctranslate2.dll`) | Windows | Intel Simplified Software License | the license text, unmodified binaries, no reverse engineering (same terms file) |
+| PyInstaller bootloader | both | GPL 2.0 or later with an exception for any program | the notice |
+| CPython, Python packages, Rust crates, npm packages, Lucide icons, Silero VAD | both | permissive (MIT, BSD, Apache-2.0, ISC, PSF, Zlib, Unicode) and MPL-2.0 | their license texts and notices; MPL-2.0 files are used unmodified |
+
+All of these are written by `build_notices.py` and `build_ffmpeg.py` during the build; `build_notices.py` stops if the two Intel files change, so a new version gets its terms checked. The Whisper models are not in the installers: they are downloaded from Hugging Face (MIT), and their license is listed in the notices.
+
+Build locally only for testing: a local build's `FFMPEG.txt` records the build folder, which includes the local account name. Distributed installers come from CI.

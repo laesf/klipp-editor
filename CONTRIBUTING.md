@@ -37,3 +37,13 @@ Dependencies are pinned. If you change `backend/requirements*.txt`, regenerate `
 ## Commit messages
 
 Write the title in the imperative ("Keep the audio in sync after a cut"), in English. Use the body to explain why the change is needed and, when there is one, the measurement that shows it works.
+
+## Sign-off
+
+Klipp is licensed under the Apache License 2.0, and contributions are accepted under the same license. Every commit in a pull request must be signed off, which certifies the [Developer Certificate of Origin](https://developercertificate.org): that you wrote the change or otherwise have the right to submit it under the project's license.
+
+```sh
+git commit -s
+```
+
+adds the line `Signed-off-by: Your Name <you@example.com>` with the name and email of your Git configuration.
