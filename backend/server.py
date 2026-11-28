@@ -370,7 +370,7 @@ def _transcribe(path: Path, req: AnalyzeRequest) -> tuple[Transcript, float, np.
     _wait_for(_download_lock, "queued")
     try:
         if not models.is_installed(req.model_size):
-            report_download(0.0)
+            report_download(models.downloaded_fraction(req.model_size))
         model_dir = models.ensure_model(req.model_size, should_cancel=cancel.is_set, on_progress=report_download)
     finally:
         _download_lock.release()

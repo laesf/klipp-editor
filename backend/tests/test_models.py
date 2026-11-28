@@ -89,6 +89,16 @@ def test_resumes_an_interrupted_download():
     assert (directory / "model.bin").read_bytes() == WEIGHTS
 
 
+def test_counts_what_an_interrupted_download_already_saved():
+    directory = models.model_dir("test")
+    assert models.downloaded_fraction("test") == 0.0
+    directory.mkdir(parents=True)
+    (directory / "config.json").write_bytes(CONFIG)
+    (directory / "model.bin.part").write_bytes(WEIGHTS[:300_000])
+
+    assert models.downloaded_fraction("test") == (len(CONFIG) + 300_000) / models.MODELS["test"].size
+
+
 def test_restarts_when_the_server_ignores_the_range():
     directory = models.model_dir("test")
     directory.mkdir(parents=True)

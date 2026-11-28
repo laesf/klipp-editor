@@ -160,6 +160,12 @@ def ensure_model(
     return directory
 
 
+def downloaded_fraction(name: str) -> float:
+    """Share of the model already on disk, so a resumed download does not start from zero."""
+    model, directory = MODELS[name], model_dir(name)
+    return sum(_downloaded(directory / file.name, file) for file in model.files) / model.size
+
+
 def _downloaded(target: Path, file: ModelFile) -> int:
     """Bytes of the file already on disk, installed or partly downloaded."""
     if target.is_file() and target.stat().st_size == file.size:

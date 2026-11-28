@@ -224,6 +224,25 @@ def test_analysis_reports_the_model_download(client, transcript, monkeypatch, sa
     assert ("downloading", 0.5, {"done_mb": 74, "total_mb": 148}) in states
 
 
+def test_a_resumed_model_download_starts_from_what_is_on_disk(client, transcript, monkeypatch, sample_video):
+    # Otherwise the progress shows 0 MB until the first new chunk arrives, then jumps.
+    transcript([[("Uno", 0.5, 1.0)]])
+    states = []
+    set_job_state = server._set_job_state
+
+    def record(status, progress=None, **params):
+        states.append((status, progress, params))
+        set_job_state(status, progress, **params)
+
+    monkeypatch.setattr(models, "is_installed", lambda name: False)
+    monkeypatch.setattr(models, "downloaded_fraction", lambda name: 0.25)
+    monkeypatch.setattr(models, "ensure_model", lambda name, on_progress, **options: models.model_dir(name))
+    monkeypatch.setattr(server, "_set_job_state", record)
+
+    assert client.post("/analyze", json=analyze_request(sample_video)).status_code == 200
+    assert states[0] == ("downloading", 0.25, {"done_mb": 37, "total_mb": 148})
+
+
 def test_analysis_explains_why_a_model_cannot_be_downloaded(client, monkeypatch, sample_video):
     def offline(name, **options):
         raise models.ModelUnavailable("model_offline", model=name, size_mb=148)
