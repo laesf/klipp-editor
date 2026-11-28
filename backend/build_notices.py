@@ -160,7 +160,7 @@ def bundled_without_notice() -> list[dict]:
             components.append({
                 "name": "Intel OpenMP Runtime Library", "version": "5.0.20250910 (intel-openmp 2025.3.0, libiomp5md.dll in ctranslate2)",
                 "license": "Intel End User License Agreement for Developer Tools",
-                "texts": _texts("intel-openmp-LICENSE.txt", "intel-openmp-third-party-programs.txt"),
+                "texts": _texts("intel-redistribution-terms.txt", "intel-openmp-LICENSE.txt", "intel-openmp-third-party-programs.txt"),
             })
         elif file.name.lower() == "ctranslate2.dll":
             digest = hashlib.sha256(file.locate().read_bytes()).hexdigest()
@@ -168,7 +168,7 @@ def bundled_without_notice() -> list[dict]:
                 raise SystemExit(f"ctranslate2.dll is not the one whose notices are known ({digest}).")
             components.append({
                 "name": "Intel oneMKL", "version": "2025.3.0 (linked into ctranslate2.dll)",
-                "license": "Intel Simplified Software License", "texts": _texts("intel-mkl-LICENSE.txt"),
+                "license": "Intel Simplified Software License", "texts": _texts("intel-redistribution-terms.txt", "intel-mkl-LICENSE.txt"),
             })
     return components
 

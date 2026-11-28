@@ -1,0 +1,14 @@
+Terms for the Intel files in Klipp for Windows
+
+libiomp5md.dll (Intel OpenMP Runtime Library) and the Intel oneMKL code linked into
+ctranslate2.dll are not covered by Klipp's license or by any open-source license. Intel
+licenses them for redistribution only in executable form and on the condition that they are
+not reverse engineered, decompiled or disassembled. By using Klipp for Windows you agree not
+to reverse engineer, decompile, disassemble or modify these files, except where applicable
+law expressly allows it. Intel provides them without warranty and is not liable for damages
+arising from their use; Intel's terms for each file follow.
+
+These terms apply only to the Intel files. They do not limit the rights that the licenses of
+Klipp and of its other components give you, including the right under the GNU Lesser General
+Public License to modify the FFmpeg libraries, replace them in Klipp, and reverse engineer
+Klipp as far as needed to debug such modifications.

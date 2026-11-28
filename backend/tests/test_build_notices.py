@@ -46,9 +46,12 @@ def test_the_known_intel_openmp_brings_its_license_and_third_party_notices(monke
 
     intel = build_notices.bundled_without_notice()[-1]
 
-    assert [name for name, _ in intel["texts"]] == ["intel-openmp-LICENSE.txt", "intel-openmp-third-party-programs.txt"]
-    assert intel["texts"][0][1].startswith("Intel End User License Agreement for Developer Tools")
-    assert "LLVM OpenMP" in intel["texts"][1][1]
+    assert [name for name, _ in intel["texts"]] == [
+        "intel-redistribution-terms.txt", "intel-openmp-LICENSE.txt", "intel-openmp-third-party-programs.txt"]
+    # Intel allows redistribution only under terms that forbid reverse engineering its files.
+    assert "agree not to reverse engineer" in " ".join(intel["texts"][0][1].split())
+    assert intel["texts"][1][1].startswith("Intel End User License Agreement for Developer Tools")
+    assert "LLVM OpenMP" in intel["texts"][2][1]
 
 
 def test_an_unknown_windows_ctranslate2_stops_the_build(monkeypatch, tmp_path):
@@ -66,5 +69,5 @@ def test_the_known_windows_ctranslate2_brings_the_onemkl_license(monkeypatch, tm
     mkl = build_notices.bundled_without_notice()[-1]
 
     assert mkl["name"] == "Intel oneMKL"
-    assert [name for name, _ in mkl["texts"]] == ["intel-mkl-LICENSE.txt"]
-    assert mkl["texts"][0][1].startswith("Intel Simplified Software License")
+    assert [name for name, _ in mkl["texts"]] == ["intel-redistribution-terms.txt", "intel-mkl-LICENSE.txt"]
+    assert mkl["texts"][1][1].startswith("Intel Simplified Software License")
