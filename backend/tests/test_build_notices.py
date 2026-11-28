@@ -49,3 +49,22 @@ def test_the_known_intel_openmp_brings_its_license_and_third_party_notices(monke
     assert [name for name, _ in intel["texts"]] == ["intel-openmp-LICENSE.txt", "intel-openmp-third-party-programs.txt"]
     assert intel["texts"][0][1].startswith("Intel End User License Agreement for Developer Tools")
     assert "LLVM OpenMP" in intel["texts"][1][1]
+
+
+def test_an_unknown_windows_ctranslate2_stops_the_build(monkeypatch, tmp_path):
+    # The Windows library links oneMKL statically: another build may link another version.
+    ctranslate2_with(monkeypatch, [FakeFile(tmp_path / "ctranslate2.dll", b"another build")])
+
+    with pytest.raises(SystemExit, match="ctranslate2.dll"):
+        build_notices.bundled_without_notice()
+
+
+def test_the_known_windows_ctranslate2_brings_the_onemkl_license(monkeypatch, tmp_path):
+    ctranslate2_with(monkeypatch, [FakeFile(tmp_path / "ctranslate2.dll", b"dll")])
+    monkeypatch.setattr(build_notices, "CTRANSLATE2_DLL_SHA256", build_notices.hashlib.sha256(b"dll").hexdigest())
+
+    mkl = build_notices.bundled_without_notice()[-1]
+
+    assert mkl["name"] == "Intel oneMKL"
+    assert [name for name, _ in mkl["texts"]] == ["intel-mkl-LICENSE.txt"]
+    assert mkl["texts"][0][1].startswith("Intel Simplified Software License")

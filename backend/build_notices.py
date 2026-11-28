@@ -36,6 +36,9 @@ LICENSES = ROOT / "backend" / "licenses"
 # intel-openmp 2025.3.0, whose license and third-party notices are in
 # backend/licenses. Another DLL needs its own notices checked.
 INTEL_OPENMP_SHA256 = "982233366b0afcda1e0f55a0b134097e35b779613f54ddb69e685e6cd06b755f"
+# ctranslate2.dll in the same wheel links oneMKL statically; its build script installs the
+# oneAPI Base Toolkit 2025.3.0, whose oneMKL is under the Intel Simplified Software License.
+CTRANSLATE2_DLL_SHA256 = "ca1127837d032bf8217d0cbcd68e8cef1f93bda3111eff00ced98795d9e51160"
 LICENSE_FILE = re.compile(r"^(LICEN[CS]E|COPYING|NOTICE|COPYRIGHT|AUTHORS)", re.IGNORECASE)
 DEVELOPMENT_ONLY = {"imageio-ffmpeg"}
 
@@ -158,6 +161,14 @@ def bundled_without_notice() -> list[dict]:
                 "name": "Intel OpenMP Runtime Library", "version": "5.0.20250910 (intel-openmp 2025.3.0, libiomp5md.dll in ctranslate2)",
                 "license": "Intel End User License Agreement for Developer Tools",
                 "texts": _texts("intel-openmp-LICENSE.txt", "intel-openmp-third-party-programs.txt"),
+            })
+        elif file.name.lower() == "ctranslate2.dll":
+            digest = hashlib.sha256(file.locate().read_bytes()).hexdigest()
+            if digest != CTRANSLATE2_DLL_SHA256:
+                raise SystemExit(f"ctranslate2.dll is not the one whose notices are known ({digest}).")
+            components.append({
+                "name": "Intel oneMKL", "version": "2025.3.0 (linked into ctranslate2.dll)",
+                "license": "Intel Simplified Software License", "texts": _texts("intel-mkl-LICENSE.txt"),
             })
     return components
 
