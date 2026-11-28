@@ -1,0 +1,19 @@
+Klipp
+Copyright 2026 Gabriele Gambino
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The following files in this repository are not covered by that license:
+
+- benchmarks/asr/reference.txt: adapted from Italian Wikisource
+  (https://it.wikisource.org/wiki/Cuore_(1889)/Ottobre), CC BY-SA 3.0.
+- backend/licenses/*: license texts of third-party components, each under its own terms.
+- frontend/src/icons.tsx: icon paths from Lucide (ISC) and Feather (MIT),
+  see frontend/src/icons.LICENSE.txt.
+
+The installers built from this repository also contain third-party software
+under its own licenses, among them FFmpeg (LGPL 2.1 or later) and, on Windows,
+Intel oneMKL (Intel Simplified Software License) and the Intel OpenMP runtime
+(Intel End User License Agreement for Developer Tools). Their notices are in the
+licenses folder of each installation, and the corresponding FFmpeg source is
+attached to each release.
