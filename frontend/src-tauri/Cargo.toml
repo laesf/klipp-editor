@@ -2,7 +2,7 @@
 name = "klipp"
 version = "1.0.0-rc.1"
 description = "Cuts pauses and false starts out of spoken video, on your computer."
-authors = ["Klipp"]
+authors = ["Gabriele Gambino"]
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

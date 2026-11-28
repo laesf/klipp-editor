@@ -35,6 +35,8 @@
     "active": true,
     "targets": "all",
     "category": "Video",
+    "publisher": "Gabriele Gambino",
+    "copyright": "Copyright 2026 Gabriele Gambino",
     "shortDescription": "Cuts pauses and false starts out of spoken video, on your computer.",
     "longDescription": "Klipp transcribes speech locally, removes pauses and false starts, lets you review the cuts and exports a Premiere Pro sequence or an MP4.",
     "macOS": {
