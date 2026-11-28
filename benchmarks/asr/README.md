@@ -5,7 +5,7 @@ Measures how fast each Whisper configuration transcribes a real Italian reading,
 ## Source
 
 - **Audio:** *Cuore* by Edmondo De Amicis, chapter "Ottobre", read by Filippo Gioachin for LibriVox. 38 minutes, 64 kbit/s MP3, public domain. [Book page](https://librivox.org/cuore-by-edmondo-de-amicis/) · [file](https://www.archive.org/download/cuore_fg_librivox/cuore_01_deamicis_64kb.mp3) (SHA-256 `086a5a10…790341f`). `run.py` downloads it into `.cache/`, which git ignores, and checks the digest.
-- **Reference text:** `reference.txt`, the ten sections of "Ottobre" from Italian Wikisource (`Cuore (1889)/Ottobre/<section>`, retrieved 2026-11-15). Wikisource's metadata, navigation and page markers were removed. The novel is in the public domain; the Wikisource transcription is available under CC BY-SA 3.0 and GFDL.
+- **Reference text:** `reference.txt`, the ten sections of "Ottobre" from Italian Wikisource (`Cuore (1889)/Ottobre/<section>`, retrieved 2026-11-15). Wikisource's metadata, navigation and page markers were removed. The novel is in the public domain; the Wikisource transcription, by the [contributors of Italian Wikisource](https://it.wikisource.org/wiki/Cuore_(1889)/Ottobre), is available under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) and GFDL, and `reference.txt`, adapted from it as described above, is distributed under CC BY-SA 3.0, not under the license of the rest of this repository.
 
 The audio is read speech by a single speaker with no hesitations. It shows speed, accuracy and pause handling, but says nothing about fillers or spontaneous speech.
 

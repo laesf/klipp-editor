@@ -1,7 +1,7 @@
 [package]
 name = "klipp"
 version = "1.0.0-rc.1"
-description = "Local AI video editing for creators"
+description = "Cuts pauses and false starts out of spoken video, on your computer."
 authors = ["Klipp"]
 edition = "2021"
 
