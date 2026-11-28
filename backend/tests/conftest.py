@@ -37,6 +37,12 @@ class FakeWhisperModel:
         return segments(), SimpleNamespace(language=options.get("language") or "it")
 
 
+@pytest.fixture(autouse=True)
+def empty_models_dir(monkeypatch, tmp_path):
+    """Tests never see the models installed on this machine."""
+    monkeypatch.setenv("KLIPP_MODEL_DIR", str(tmp_path / "models"))
+
+
 @pytest.fixture
 def transcript(monkeypatch):
     """Install a fake transcript, given as segments of (word, start, end)."""
